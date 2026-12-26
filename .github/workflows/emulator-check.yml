@@ -1,0 +1,67 @@
+name: Emulator check
+# Installs the shrunk release build on an emulator and uses it. No signing secrets, nothing published.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  emulator:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the release APK and sign it with a throwaway key
+        env:
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease -PuseN2K02Libraries=true
+          keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -storetype PKCS12 -storepass android -alias check \
+            -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Emulator check"
+          BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"; TOOLS="$SDK/cmdline-tools/latest/bin"
+          # Android 17 has the local network rules; use Android 16 if its image can't be had.
+          IMAGE=$("$TOOLS/sdkmanager" --list 2>/dev/null | grep -oE 'system-images;android-37[^;|]*;google_apis;x86_64' | sort -V | tail -1)
+          IMAGE=${IMAGE:-system-images;android-36;google_apis;x86_64}
+          echo "Using $IMAGE"
+          yes | "$TOOLS/sdkmanager" --install emulator platform-tools "$IMAGE" >/dev/null
+          echo no | "$TOOLS/avdmanager" create avd -n check -k "$IMAGE" -d pixel_7
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          nohup "$SDK/emulator/emulator" -avd check -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$SDK/platform-tools/adb" wait-for-device
+          timeout 600 bash -c "until [ \"\$('$SDK/platform-tools/adb' shell getprop sys.boot_completed | tr -d '\r')\" = 1 ]; do sleep 3; done" \
+            || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          "$SDK/platform-tools/adb" shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; input keyevent 82"
+      - name: Use the app
+        env:
+          CHECK_OUT: ${{ runner.temp }}/emulator-out
+        run: python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"
+      - name: Keep screenshots and log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: emulator-check
+          path: ${{ runner.temp }}/emulator-out
+          retention-days: 7

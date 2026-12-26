@@ -15,14 +15,16 @@ Pixels speak Google Cast; Samsung TVs don't. Both speak **DLNA/UPnP**, so PixelC
 3. tells the TV to play it (UPnP AVTransport), and
 4. shows a media notification with **play/pause, a seek bar, back/forward 10 s and stop**,
 5. lets the phone's **volume buttons** (and a slider in the app) change the **TV's volume** and mute, and
-6. sends an optional **.srt subtitle** file along with a video.
+6. sends an optional **.srt or .vtt subtitle** file along with a video (converted to what TVs read),
+7. plays **several files one after another**, and
+8. **continues long videos where you left off** (Settings → Continue where you left off).
 
 The TV decodes the file itself, so quality is full and the phone barely works.
 
 ## Install & use
 
 1. Download `PixelCast-<version>.apk` (e.g. `PixelCast-1.0.apk`) from the latest **Release** of this repo and install it (allow "install unknown apps").
-2. Turn the TV on. Phone and TV must be on the **same Wi-Fi**.
+2. Turn the TV on. Phone and TV must be on the **same Wi-Fi**. On **Android 17 or newer**, allow **local network access** (shown as *Nearby devices*) when PixelCast asks: Android blocks the TV search and the cast itself without it.
 3. Open PixelCast → **Choose file** (or *Share* a video from Files/Photos to PixelCast).
 4. It searches for TVs automatically → pick your Samsung → **Cast**.
 5. Pull down the notification shade (or lock screen) for the controls. The phone's volume buttons now change the TV's volume.
@@ -32,6 +34,7 @@ The TV decodes the file itself, so quality is full and the phone barely works.
 
 | Problem | Fix |
 |---|---|
+| "Android is blocking local network access" | Tap **Allow access** in the TV card. If Android no longer asks, it opens the app's settings: Permissions → Nearby devices → Allow. |
 | TV not found | TV on (not standby), same Wi-Fi, router "AP/client isolation" off. On the TV: *Settings → General → External Device Manager → Device Connection Manager* → allow access / set to "Always allow". |
 | TV shows a "allow device?" prompt | Accept it once on the TV remote. |
 | TV says file not supported | Use MP4 (H.264 video + AAC audio) or MP3. MKV/HEVC/DTS depend on the TV model. |
@@ -39,14 +42,14 @@ The TV decodes the file itself, so quality is full and the phone barely works.
 | No volume slider in the app | The TV doesn't offer volume control over DLNA. Use the TV remote. |
 | Subtitles don't show | Turn subtitles on in the TV's player menu. Samsung TVs read them; other brands vary. Use a UTF-8 `.srt` file. |
 
-Not supported (yet): live screen mirroring, playlists, subtitle formats other than `.srt`.
+Not supported (yet): live screen mirroring, subtitle formats other than `.srt` and `.vtt`.
 
 ## Updates
 
 The app updates itself from this repo's Releases:
 
 - When you open it (at most every 12 hours) it checks for a newer release. If there is one, a card shows **what's new** with **Update now**, **Later** or **Skip this version**.
-- **Check for updates** is at the bottom of the main screen, next to the version number.
+- **Check for updates** is under Settings → About & updates.
 - The APK is downloaded inside the app, checked (size, SHA-256 checksum from GitHub, same app, newer version, same signing key) and installed with Android's own installer.
 - The first time, Android asks you to allow installs from this app ("Install unknown apps"); after that you just confirm the update.
 
