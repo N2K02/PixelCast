@@ -88,6 +88,7 @@ class CastService : Service() {
         private const val SKIP_MS = 10_000L
         private const val VOLUME_STEP = 2
         private const val VOLUME_POLL_EVERY = 5 // playing polls; paused polls run every 5s
+        private const val REFUSAL_SHOWN_MS = 5_000L
 
         // Nothing is playing: give up the foreground service instead of staying forever.
         private const val STOP_AFTER_FAILURE_MIN = 10L
@@ -156,6 +157,7 @@ class CastService : Service() {
     private var holdPollUntil = 0L   // ignore stale poll results right after a command
     private var failures = 0
     private var message = ""
+    private var refusalUntil = 0L
     private var error = false
 
     // TV volume (RenderingControl). volume = -1 means the TV doesn't support it.
@@ -501,7 +503,7 @@ class CastService : Service() {
             }
         } catch (e: Exception) {
             Log.w(TAG, "volume failed", e)
-            update("TV didn't accept the volume change")
+            refused("TV didn't accept the volume change")
         }
     }
 
@@ -514,7 +516,7 @@ class CastService : Service() {
             update(null)
         } catch (e: Exception) {
             Log.w(TAG, "mute failed", e)
-            update("TV didn't accept mute")
+            refused("TV didn't accept mute")
         }
     }
 
@@ -531,17 +533,24 @@ class CastService : Service() {
         }
     }
 
+    /** Stays on screen long enough to read; the next look at the TV would replace it within a second. */
+    private fun refused(text: String) {
+        refusalUntil = SystemClock.elapsedRealtime() + REFUSAL_SHOWN_MS
+        update(text)
+    }
+
     /** Runs one TV command. True when the TV accepted it; otherwise the screen says it didn't. */
     private fun command(name: String, block: () -> Unit): Boolean =
         try {
             block()
             holdPolling(1500)
+            refusalUntil = 0L
             error = false
             failures = 0
             true
         } catch (e: Exception) {
             Log.w(TAG, "$name failed", e)
-            update("TV didn't accept $name: ${e.message}")
+            refused("TV didn't accept $name: ${e.message}")
             false
         }
 
@@ -595,7 +604,7 @@ class CastService : Service() {
             // Preserve TV volume sync even while transport polling is slowed.
             if (++polls % VOLUME_POLL_EVERY == 0 || !playing) pollVolume()
             if (playing && polls % SAVE_POSITION_EVERY == 0) rememberPosition()
-            update(newMessage)
+            update(newMessage.takeIf { ended || SystemClock.elapsedRealtime() >= refusalUntil })
         } catch (e: Exception) {
             if (++failures == 5) {
                 fail("Lost connection to $tvName")
