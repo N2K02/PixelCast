@@ -63,6 +63,7 @@ dependencies {
     implementation("dev.n2k02:theme:0.1.18")
     implementation("dev.n2k02:updater:0.1.45")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // Android's own is only a stub in unit tests
 }
 
  
