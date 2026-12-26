@@ -142,6 +142,7 @@ def run(package, checks):
         try:
             screenshot("failure")
             print("screen: ", texts())
+            print("app log:\n" + shell(f"logcat -d --pid=$(pidof {package}) | grep -v 'EGL\\|Compat' | tail -40", check=False))
         except Exception as nested:
             print("no screenshot:", nested)
     bad = problems(package)

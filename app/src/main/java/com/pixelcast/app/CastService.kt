@@ -558,8 +558,7 @@ class CastService : Service() {
         val t = transport ?: return
         if (needsLoad || SystemClock.elapsedRealtime() < holdPollUntil) return
         try {
-            val state = t.transportState()
-            val (pos, dur) = t.positionInfo()
+            val (state, pos, dur) = TvMoment.read(t::positionInfo, t::transportState)
             val reached = currentPosition()
             failures = 0
             if (error) {
