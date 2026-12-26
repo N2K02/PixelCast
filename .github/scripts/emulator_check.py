@@ -28,6 +28,7 @@ class Tv:
     state, position, duration, volume, muted = "NO_MEDIA_PRESENT", 0.0, HOUR, 20, 0
     uri, metadata, seeks, plays, refuse = "", "", [], 0, ""
     since = time.time()
+    log = []
 
     def now(self):
         return self.position + (time.time() - self.since if self.state == "PLAYING" else 0)
@@ -56,6 +57,7 @@ class Control(BaseHTTPRequestHandler):
         if action == tv.refuse:
             self.answer(500, "<errorCode>701</errorCode><errorDescription>Transition not available</errorDescription>")
             return
+        tv.log.append((time.time(), action))
         value = lambda tag: unescape(re.search(f"<{tag}>(.*?)</{tag}>", body, re.S).group(1))
         out = ""
         if action == "SetAVTransportURI":
@@ -175,6 +177,18 @@ def casts():
     alive(PACKAGE)
 
 
+def plays_from(position):
+    """The TV jumps there. A real one gets there by playing, so wait until the app has noticed."""
+    tv.position, tv.since = position, time.time()
+    began = time.time()
+    looks = lambda: [round(at - began, 1) for at, action in tv.log if action == "GetPositionInfo" and at > began]
+    try:
+        wait_for("the app follows the TV", lambda: len(looks()) >= 3, 11, 0.5)
+    finally:
+        print("  asked for the place after", looks(), "s; before that",
+              [(round(at - began, 1), action) for at, action in tv.log if at <= began][-9:])
+
+
 def moves_on():
     """the queue plays on by itself, and a refused command isn't shown as done"""
     tv.refuse = "Pause"
@@ -182,8 +196,7 @@ def moves_on():
     see("TV didn't accept pause")
     tv.refuse = ""
     first = tv.uri
-    tv.position, tv.since = HOUR - 3, time.time()
-    time.sleep(2.5)
+    plays_from(HOUR - 12)
     tv.set("STOPPED", 0)
     see("2 of 2")
     wait_for("the TV got the second file", lambda: tv.uri != first and tv.state == "PLAYING")
@@ -192,8 +205,7 @@ def moves_on():
 
 def resumes():
     """stopping on the TV remote keeps the place, now and next time"""
-    tv.position, tv.since = 1200, time.time()
-    time.sleep(3)
+    plays_from(1200)
     tv.set("STOPPED", 0)
     see("Stopped on the TV")
     tv.seeks.clear()
