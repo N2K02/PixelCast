@@ -5,11 +5,14 @@ The TV below answers the same UPnP calls as a real one, so this covers what unit
 start-up of the shrunk build, permissions, casting, queue, resume, and recovery.
 """
 import http.client
+import os
 import re
+import subprocess
 import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -218,6 +221,52 @@ def recovers():
     see("Playing on PretendTV", 30)
 
 
+def listens():
+    """subtitles are written from a video's own sound, on the phone, and reach the TV"""
+    service("STOP")
+    work = os.environ.get("RUNNER_TEMP", "/tmp")
+    # A person reading numbers: "one zero zero zero one, nine oh two one oh, zero one eight zero three".
+    urllib.request.urlretrieve("https://raw.githubusercontent.com/alphacep/vosk-api/master/python/example/test.wav", f"{work}/speech.wav")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=15",
+                    "-i", f"{work}/speech.wav", "-af", "adelay=3000:all=1,apad=pad_dur=2,aresample=48000", "-ac", "2",
+                    "-t", "14", "-pix_fmt", "yuv420p", "-c:a", "aac", f"{work}/talk.mp4"], check=True)
+    adb("push", f"{work}/talk.mp4", f"{FILES}/talk.mp4")
+    shell(f"chown $(stat -c %u:%g /data/data/{PACKAGE}) {FILES}/talk.mp4; restorecon -R {FILES}", check=False)
+    share = (f"am start -W -n {PACKAGE}/.MainActivity -a android.intent.action.SEND -t video/mp4 "
+             f"--eu android.intent.extra.STREAM file://{FILES}/talk.mp4")
+    shell(share)
+    tap("Make subtitles from the sound")
+    see("Which language is spoken?")
+    see("40 MB")
+    screenshot("9-language")
+    tap("Download and make")
+    screenshot("10-making")
+    see("Subtitles made on this phone", 300)
+    screenshot("11-made")
+    srt = shell(f"cat {FILES}/subtitles/*.srt")
+    print(srt)
+    print(re.findall(r"SUBTITLES_MADE.*", adb("logcat", "-d", "-s", "SubtitleService:I")))
+    words = srt.lower()
+    if sum(w in words for w in ("one", "zero", "nine", "two", "eight", "three")) < 5:
+        raise CheckFailed("the spoken numbers are not in the subtitles")
+    if not re.search(r"00:00:0[34],\d+ -->", srt):
+        raise CheckFailed("the first subtitle is not at the time the person starts speaking")
+    ok("the words and their times are right")
+    shell("svc wifi disable; svc data disable")
+    try:
+        # From now on by itself, and without internet.
+        tap("Settings", last=True)
+        tap("Make subtitles by itself")
+        screenshot("12-subtitle-settings")
+        back()
+        shell(f"cp {FILES}/talk.mp4 {FILES}/again.mp4; chown $(stat -c %u:%g /data/data/{PACKAGE}) {FILES}/again.mp4; restorecon {FILES}/again.mp4")
+        shell(share.replace("talk.mp4", "again.mp4"))
+        see("Subtitles made on this phone", 120)
+        wait_for("the work has ended", lambda: "SubtitleService" not in shell(f"dumpsys activity services {PACKAGE}"), 20)
+    finally:
+        shell("svc wifi enable; svc data enable")
+
+
 def looks():
     """dark mode and landscape"""
     shell("cmd uimode night yes")
@@ -233,4 +282,4 @@ def looks():
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", 8200), Control)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    run(PACKAGE, [starts, casts, moves_on, resumes, recovers, looks])
+    run(PACKAGE, [starts, casts, moves_on, resumes, recovers, listens, looks])

@@ -17,7 +17,8 @@ Pixels speak Google Cast; Samsung TVs don't. Both speak **DLNA/UPnP**, so PixelC
 5. lets the phone's **volume buttons** (and a slider in the app) change the **TV's volume** and mute, and
 6. sends an optional **.srt or .vtt subtitle** file along with a video (converted to what TVs read),
 7. plays **several files one after another**, and
-8. **continues long videos where you left off** (Settings → Continue where you left off).
+8. **continues long videos where you left off** (Settings → Continue where you left off), and
+9. **writes subtitles from a video's own sound**, on the phone itself.
 
 The TV decodes the file itself, so quality is full and the phone barely works.
 
@@ -29,6 +30,17 @@ The TV decodes the file itself, so quality is full and the phone barely works.
 4. It searches for TVs automatically → pick your Samsung → **Cast**.
 5. Pull down the notification shade (or lock screen) for the controls. The phone's volume buttons now change the TV's volume.
 6. Optional: under the video, tap **Add** next to *No subtitles* and pick an `.srt` file before casting.
+
+## Subtitles from the sound
+
+Tap **Make subtitles from the sound** under a video without subtitles and pick the language that is spoken. The phone listens to the video and writes the subtitles; the video and its sound never leave the phone. The first time, the language itself is downloaded once (39 to 50 MB); after that it works without internet.
+
+- It works on any phone that runs PixelCast, in the background at low priority, and can be cancelled from the notification.
+- Expect mistakes. Clear speech goes best; music, noise and accents go worse. Words the phone isn't sure about are left out.
+- **Settings → Make subtitles by itself** does it for every video you choose, unless the battery is below 30% and not charging.
+- Languages: English, French, Hindi, Spanish, German, Italian, Dutch, Polish, Russian. Remove a downloaded one in Settings.
+
+Speech recognition by [Vosk](https://alphacephei.com/vosk/) and its small models (Apache License 2.0).
 
 ## Notes & troubleshooting
 
@@ -66,6 +78,7 @@ Every push to `main` builds the APK with GitHub Actions and publishes it as a re
 | `SsdpDiscovery.kt` | Finds DLNA renderers and their AVTransport and RenderingControl URLs |
 | `AvTransport.kt` | SOAP commands: SetAVTransportURI (with subtitles), Play, Pause, Seek, Stop, position/state |
 | `RenderingControl.kt` | TV volume and mute |
+| `SpokenSubtitles.kt`, `SubtitleMaker.kt`, `SubtitleService.kt`, `SpeechModels.kt` | Subtitles from the sound: words to subtitles, listening, background work, downloaded languages |
 | `MediaHttpServer.kt` | Streams the chosen file (and .srt subtitles) to the TV with HTTP Range + DLNA headers |
 | `CastService.kt` | Foreground service, MediaSession, notification, polling the TV, volume buttons → TV volume |
 | `MainActivity.kt` | Choose file, find TV, cast |

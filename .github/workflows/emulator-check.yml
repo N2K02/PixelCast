@@ -54,9 +54,11 @@ jobs:
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
           nohup "$SDK/emulator/emulator" -avd check -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          ready=0
+          ready=0; missing=0
           for _ in $(seq 200); do
-            if ! pgrep -f 'avd check' >/dev/null; then echo "::error::The emulator stopped"; break; fi
+            # Gone three times in a row: right after the start it may not be listed yet.
+            if pgrep -f 'avd check' >/dev/null; then missing=0; else missing=$((missing + 1)); fi
+            if [ $missing -ge 3 ]; then echo "::error::The emulator stopped"; break; fi
             if [ "$(timeout 10 "$SDK/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then ready=1; break; fi
             sleep 3
           done
@@ -65,7 +67,9 @@ jobs:
       - name: Use the app
         env:
           CHECK_OUT: ${{ runner.temp }}/emulator-out
-        run: python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg; }
+          python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"
       - name: Keep screenshots and log
         if: always()
         uses: actions/upload-artifact@v7

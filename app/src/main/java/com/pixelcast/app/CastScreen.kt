@@ -81,6 +81,10 @@ data class UiState(
     val resumeEnabled: Boolean,
     val localNetworkBlocked: Boolean,
     val subtitleName: String?,
+    val subtitleWork: SubtitleWork,
+    val readyLanguages: Set<SpeechLanguage>,
+    val suggestedLanguage: SpeechLanguage,
+    val autoSubtitles: Boolean,
     val tvs: List<Renderer>,
     val selected: Renderer?,
     val searching: Boolean,
@@ -92,6 +96,10 @@ class UiActions(
     val pickMedia: () -> Unit,
     val pickSubtitle: () -> Unit,
     val clearSubtitle: () -> Unit,
+    val makeSubtitles: (SpeechLanguage) -> Unit,
+    val cancelSubtitles: () -> Unit,
+    val setAutoSubtitles: (Boolean) -> Unit,
+    val removeLanguage: (SpeechLanguage) -> Unit,
     val findTvs: () -> Unit,
     val selectTv: (Renderer) -> Unit,
     val cast: () -> Unit,
@@ -201,6 +209,7 @@ fun CastScreen(state: UiState, actions: UiActions) {
                         value = state.resumeEnabled, role = Role.Switch, onValueChange = actions.setResume,
                     ),
                 )
+                SubtitleSettings(state, actions)
                 Text(
                     "App information",
                     style = MaterialTheme.typography.titleMedium,
@@ -459,7 +468,7 @@ private fun MediaCard(state: UiState, actions: UiActions) {
                     Text(state.subtitleName ?: "No subtitles", maxLines = 2, overflow = TextOverflow.Ellipsis)
                 },
                 supportingContent = {
-                    Text(if (state.subtitleName == null) "Optional .srt or .vtt file" else "Shown on the TV")
+                    Text(if (state.subtitleName == null) "Optional .srt or .vtt file" else "Sent to the TV when you cast")
                 },
                 trailingContent = {
                     if (state.subtitleName == null) {
@@ -474,6 +483,7 @@ private fun MediaCard(state: UiState, actions: UiActions) {
                 },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             )
+            if (state.subtitleName == null) MakeSubtitles(state, single, actions)
         }
         Spacer(Modifier.height(8.dp))
     }

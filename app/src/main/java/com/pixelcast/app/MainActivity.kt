@@ -13,6 +13,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +25,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
+    private companion object { const val MADE_HERE = "Subtitles made on this phone" }
 
     private val prefs by lazy { getSharedPreferences("pixelcast", MODE_PRIVATE) }
 
@@ -35,6 +38,12 @@ class MainActivity : ComponentActivity() {
     private var continuesAt by mutableStateOf(0L)
     private var subtitleUri: Uri? = null
     private var subtitleName by mutableStateOf<String?>(null)
+
+    private val models by lazy { SpeechModels(this) }
+    private val made by lazy { MadeSubtitles(this) }
+    private var readyLanguages by mutableStateOf(emptySet<SpeechLanguage>())
+    private var autoSubtitles by mutableStateOf(false)
+    private var suggestedLanguage by mutableStateOf(SpeechLanguage.ENGLISH)
 
     private val tvs = mutableStateListOf<Renderer>()
     private var selected by mutableStateOf<Renderer?>(null)
@@ -109,7 +118,21 @@ class MainActivity : ComponentActivity() {
             },
             next = { send(CastService.ACTION_NEXT) },
             previous = { send(CastService.ACTION_PREVIOUS) },
-            clearSubtitle = { clearSubtitle() },
+            clearSubtitle = {
+                if (subtitleName == MADE_HERE) media.singleOrNull()?.let { made.decline(it.uri) }
+                clearSubtitle()
+            },
+            makeSubtitles = ::makeSubtitles,
+            cancelSubtitles = { SubtitleService.cancel(this) },
+            setAutoSubtitles = {
+                autoSubtitles = it
+                prefs.edit().putBoolean("autoSubtitles", it).apply()
+                considerSubtitles()
+            },
+            removeLanguage = {
+                models.remove(it)
+                refreshLanguages()
+            },
             findTvs = ::findTvs,
             selectTv = { selected = it },
             cast = ::cast,
@@ -132,6 +155,8 @@ class MainActivity : ComponentActivity() {
             toggleMute = { send(CastService.ACTION_MUTE) },
         )
         setContent {
+            val work by SubtitleService.work.collectAsState()
+            LaunchedEffect(work.phase) { onSubtitleWork(work) }
             PixelCastTheme {
                 CastScreen(
                     UiState(
@@ -140,6 +165,10 @@ class MainActivity : ComponentActivity() {
                         resumeEnabled = resumeEnabled,
                         localNetworkBlocked = localNetworkBlocked,
                         subtitleName = subtitleName,
+                        subtitleWork = work,
+                        readyLanguages = readyLanguages,
+                        suggestedLanguage = suggestedLanguage,
+                        autoSubtitles = autoSubtitles,
                         tvs = tvs.toList(),
                         selected = selected,
                         searching = searching,
@@ -213,6 +242,53 @@ class MainActivity : ComponentActivity() {
                 // Written by versions that kept a single file.
                 .remove("mediaUri").remove("mediaMime").remove("mediaTitle")
                 .apply()
+        }
+        considerSubtitles()
+    }
+
+    // ---------------------------------------------------------------- subtitles made on this phone
+
+    private fun refreshLanguages() {
+        readyLanguages = SpeechLanguage.entries.filter(models::ready).toSet()
+        autoSubtitles = prefs.getBoolean("autoSubtitles", false) && readyLanguages.isNotEmpty()
+    }
+
+    /** Uses subtitles made earlier for this video, or makes them if the user wants that for every video. */
+    private fun considerSubtitles() {
+        val item = media.singleOrNull() ?: return
+        if (item.mime.startsWith("audio") || subtitleUri != null) return
+        useMade(item)
+        thread(name = "language") {
+            // The file may name its language; otherwise the last one used is the best guess.
+            val spoken = SpeechLanguage.of(SubtitleMaker(this).spokenLanguage(Uri.parse(item.uri)))
+                ?: SpeechLanguage.named(prefs.getString("speechLanguage", null)) ?: SpeechLanguage.ENGLISH
+            runOnUiThread {
+                if (media.singleOrNull() != item) return@runOnUiThread
+                suggestedLanguage = spoken
+                if (AutoSubtitles.shouldStart(this, autoSubtitles, item.mime, subtitleUri != null || made.declined(item.uri),
+                        models.ready(spoken), SubtitleService.work.value.busy)) SubtitleService.start(this, item, spoken)
+            }
+        }
+    }
+
+    private fun useMade(item: CastItem) {
+        val file = made.of(item.uri) ?: return
+        subtitleUri = Uri.fromFile(file)
+        subtitleName = MADE_HERE
+    }
+
+    private fun makeSubtitles(language: SpeechLanguage) {
+        val item = media.singleOrNull() ?: return
+        prefs.edit().putString("speechLanguage", language.name).apply()
+        SubtitleService.seen()
+        SubtitleService.start(this, item, language)
+    }
+
+    private fun onSubtitleWork(work: SubtitleWork) {
+        refreshLanguages()
+        if (work.phase == SubtitleWork.Phase.DONE) {
+            media.singleOrNull()?.takeIf { it.uri == work.video && subtitleUri == null }?.let(::useMade)
+            SubtitleService.seen()
         }
     }
 
@@ -357,9 +433,11 @@ class MainActivity : ComponentActivity() {
 
     private fun restoreLast() {
         resumeEnabled = memory.enabled
+        refreshLanguages()
         val readable = contentResolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri.toString() }.toSet()
         media += rememberedMedia().filter { it.uri in readable }
         media.singleOrNull()?.let { restoreSubtitle(it.uri) }
+        considerSubtitles()
         refreshContinuesAt()
         val name = prefs.getString("tvName", null)
         val control = prefs.getString("tvControl", null)
