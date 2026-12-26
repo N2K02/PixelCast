@@ -12,6 +12,15 @@ class CastPollingPolicyTest {
         assertNull(CastPollingPolicy.delaySeconds(active = false, playing = true))
     }
 
+    @Test fun aVideoThatEndsWhileTheTvIsAskedIsNotTakenForAStopAtTheBeginning() {
+        var state = "PLAYING"
+        var place: Pair<Long?, Long?> = 3_599_000L to 3_600_000L
+        fun end() { state = "STOPPED"; place = 0L to 3_600_000L }
+        // The place was still good when the video ended; "stopped" is believed, and 0:00 never seen as playing.
+        assertEquals(TvMoment("STOPPED", 3_599_000, 3_600_000), TvMoment.read({ place.also { end() } }, { state }))
+        assertEquals(TvMoment("STOPPED", 0, 3_600_000), TvMoment.read({ place }, { state }))
+    }
+
     @Test fun remoteVolumeAndShutdownStillWork() {
         val src = listOf(
             File("src/main/java/com/pixelcast/app/CastService.kt"),

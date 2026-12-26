@@ -1,7 +1,9 @@
 package com.pixelcast.app
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,6 +49,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
@@ -56,20 +59,32 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.net.URL
 
+/** Longer queues are summed up instead of filling the screen. */
+private const val MAX_LISTED = 8
+
 /** Everything the screen shows. */
 data class UiState(
-    val mediaTitle: String?,
-    val mediaMime: String,
+    val media: List<CastItem>,
+    /** Where the single picked video was left last time; 0 = start from the beginning. */
+    val continuesAtMs: Long,
+    val resumeEnabled: Boolean,
+    val localNetworkBlocked: Boolean,
     val subtitleName: String?,
+    val subtitleWork: SubtitleWork,
+    val readyLanguages: Set<SpeechLanguage>,
+    val suggestedLanguage: SpeechLanguage,
+    val autoSubtitles: Boolean,
     val tvs: List<Renderer>,
     val selected: Renderer?,
     val searching: Boolean,
@@ -81,6 +96,10 @@ class UiActions(
     val pickMedia: () -> Unit,
     val pickSubtitle: () -> Unit,
     val clearSubtitle: () -> Unit,
+    val makeSubtitles: (SpeechLanguage) -> Unit,
+    val cancelSubtitles: () -> Unit,
+    val setAutoSubtitles: (Boolean) -> Unit,
+    val removeLanguage: (SpeechLanguage) -> Unit,
     val findTvs: () -> Unit,
     val selectTv: (Renderer) -> Unit,
     val cast: () -> Unit,
@@ -92,15 +111,23 @@ class UiActions(
     val seekTo: (Long) -> Unit,
     val setVolume: (Int) -> Unit,
     val toggleMute: () -> Unit,
+    val allowLocalNetwork: () -> Unit,
+    val setResume: (Boolean) -> Unit,
+    val next: () -> Unit,
+    val previous: () -> Unit,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CastScreen(state: UiState, actions: UiActions) {
     val updateStatus by LiveUpdater.controller.status.collectAsState()
-    var showingSettings by remember { mutableStateOf(false) }
-    var showingUpdates by remember { mutableStateOf(false) }
+    var showingSettings by rememberSaveable { mutableStateOf(false) }
+    var showingUpdates by rememberSaveable { mutableStateOf(false) }
     fun goHome() { showingSettings = false; showingUpdates = false }
+    // Back walks up one page at a time; only on Home does it leave the app.
+    BackHandler(enabled = showingSettings || showingUpdates) {
+        if (showingUpdates) { showingUpdates = false; showingSettings = true } else goHome()
+    }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -168,12 +195,27 @@ fun CastScreen(state: UiState, actions: UiActions) {
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
+                    "Casting",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 4.dp),
+                )
+                ListItem(
+                    headlineContent = { Text("Continue where you left off") },
+                    supportingContent = { Text("Videos longer than 5 minutes start again at the place you stopped") },
+                    leadingContent = { Icon(painterResource(R.drawable.ic_play), contentDescription = null) },
+                    trailingContent = { Switch(checked = state.resumeEnabled, onCheckedChange = null) },
+                    modifier = Modifier.toggleable(
+                        value = state.resumeEnabled, role = Role.Switch, onValueChange = actions.setResume,
+                    ),
+                )
+                SubtitleSettings(state, actions)
+                Text(
                     "App information",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 12.dp),
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
                 )
-                
                 ListItem(
                     headlineContent = { Text("About & updates") },
                     supportingContent = { Text(if (updateStatus.hasPendingUpdate()) "A new update is available" else "Version, experimental builds and update checks") },
@@ -191,7 +233,7 @@ fun CastScreen(state: UiState, actions: UiActions) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
-                AnimatedVisibility(visible = state.status.active || state.status.message != "Not casting") {
+                AnimatedVisibility(visible = state.status.active) {
                     NowPlayingCard(state.status, actions)
                 }
             }
@@ -200,7 +242,7 @@ fun CastScreen(state: UiState, actions: UiActions) {
             item {
                 Button(
                     onClick = actions.cast,
-                    enabled = state.mediaTitle != null && state.selected != null,
+                    enabled = state.media.isNotEmpty() && state.selected != null,
                     shapes = ButtonDefaults.shapes(),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
                 ) {
@@ -218,8 +260,8 @@ fun CastScreen(state: UiState, actions: UiActions) {
                 Text(
                     "While casting, the same controls are in your notification shade and on the lock screen, " +
                         "and your phone's volume buttons change the TV's volume. " +
-                        "MP4 (H.264/AAC) videos and MP3 songs work best. You can also share a video from " +
-                        "Files or Photos straight to PixelCast.",
+                        "MP4 (H.264/AAC) videos and MP3 songs work best. Choose several files to play them one " +
+                        "after another, or share them from Files or Photos straight to PixelCast.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),
@@ -242,14 +284,15 @@ private fun NowPlayingCard(status: CastService.Status, actions: UiActions) {
     ) {
         Column(Modifier.padding(20.dp)) {
             Text(
-                if (status.active) status.title else "Not casting",
+                status.title,
                 style = MaterialTheme.typography.headlineSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (status.active) {
-                Text("on ${status.tvName}", style = MaterialTheme.typography.titleSmall)
-            }
+            Text(
+                listOf("on ${status.tvName}", status.queueLabel).filter { it.isNotEmpty() }.joinToString(" · "),
+                style = MaterialTheme.typography.titleSmall,
+            )
             Spacer(Modifier.height(4.dp))
             Text(status.message, style = MaterialTheme.typography.bodyMedium)
 
@@ -318,6 +361,19 @@ private fun NowPlayingCard(status: CastService.Status, actions: UiActions) {
                 ) { Icon(painterResource(R.drawable.ic_stop), contentDescription = "Stop casting") }
             }
 
+            if (status.hasPrevious || status.hasNext) {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FilledTonalButton(
+                        onClick = actions.previous, enabled = status.hasPrevious,
+                        shapes = ButtonDefaults.shapes(), modifier = Modifier.weight(1f),
+                    ) { Text("Previous") }
+                    FilledTonalButton(
+                        onClick = actions.next, enabled = status.hasNext,
+                        shapes = ButtonDefaults.shapes(), modifier = Modifier.weight(1f),
+                    ) { Text("Next") }
+                }
+            }
+
             if (status.active && status.volume >= 0) {
                 VolumeRow(status, actions)
             }
@@ -363,28 +419,56 @@ private fun VolumeRow(status: CastService.Status, actions: UiActions) {
 private fun MediaCard(state: UiState, actions: UiActions) {
     ElevatedCard(shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth()) {
         SectionTitle("Video or song")
+        val single = state.media.singleOrNull()
         ListItem(
             leadingContent = { Icon(painterResource(R.drawable.ic_play), contentDescription = null) },
             headlineContent = {
-                Text(state.mediaTitle ?: "Nothing chosen yet", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    when {
+                        single != null -> single.title
+                        state.media.isEmpty() -> "Nothing chosen yet"
+                        else -> "${state.media.size} files, one after another"
+                    },
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
             },
-            supportingContent = { if (state.mediaTitle != null) Text(state.mediaMime) },
+            supportingContent = {
+                if (single != null) Text(
+                    if (state.continuesAtMs > 0) "Continues at ${formatTime(state.continuesAtMs)}" else single.mime
+                )
+            },
             trailingContent = {
                 FilledTonalButton(onClick = actions.pickMedia, shapes = ButtonDefaults.shapes()) {
-                    Text(if (state.mediaTitle == null) "Choose" else "Change")
+                    Text(if (state.media.isEmpty()) "Choose" else "Change")
                 }
             },
-            
         )
+        if (state.media.size > 1) {
+            state.media.take(MAX_LISTED).forEachIndexed { i, item ->
+                Text(
+                    "${i + 1}. ${item.title}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 3.dp),
+                )
+            }
+            if (state.media.size > MAX_LISTED) Text(
+                "and ${state.media.size - MAX_LISTED} more",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 3.dp),
+            )
+        }
         // Subtitles only make sense for videos.
-        if (state.mediaTitle != null && !state.mediaMime.startsWith("audio")) {
+        if (single != null && !single.mime.startsWith("audio")) {
             ListItem(
                 leadingContent = { Icon(painterResource(R.drawable.ic_subtitles), contentDescription = null) },
                 headlineContent = {
                     Text(state.subtitleName ?: "No subtitles", maxLines = 2, overflow = TextOverflow.Ellipsis)
                 },
                 supportingContent = {
-                    Text(if (state.subtitleName == null) "Optional .srt file" else "Shown on the TV")
+                    Text(if (state.subtitleName == null) "Optional .srt or .vtt file" else "Sent to the TV when you cast")
                 },
                 trailingContent = {
                     if (state.subtitleName == null) {
@@ -399,6 +483,7 @@ private fun MediaCard(state: UiState, actions: UiActions) {
                 },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             )
+            if (state.subtitleName == null) MakeSubtitles(state, single, actions)
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -420,13 +505,21 @@ private fun TvCard(state: UiState, actions: UiActions) {
                 ) { Text("Find TVs") }
             }
         }
-        if (state.searchHint.isNotEmpty()) {
+        val hint = if (state.localNetworkBlocked) LocalNetworkAccess.BLOCKED_HINT else state.searchHint
+        if (hint.isNotEmpty()) {
             Text(
-                state.searchHint,
+                hint,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             )
+        }
+        if (state.localNetworkBlocked) {
+            Button(
+                onClick = actions.allowLocalNetwork,
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            ) { Text("Allow access") }
         }
         state.tvs.forEach { tv ->
             val isSelected = tv.controlUrl == state.selected?.controlUrl

@@ -19,6 +19,8 @@ android {
         targetSdk = 37
         // One decimal place: 1.0, 1.1 … 1.9, 2.0. versionCode 1.4 -> 14 (always goes up).
         versionName = appVersion + ((findProperty("appVersionSuffix") as String?) ?: "")
+        // The speech library is native code: 32-bit x86 phones no longer exist.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: appVersionCode
     }
 
@@ -52,13 +54,16 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.11.0")
     // In-app updates (AppUpdater)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    // Recognizes speech on the phone, for subtitles (Apache 2.0)
+    implementation("com.alphacephei:vosk-android:0.3.75")
 }
 
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
-    implementation("dev.n2k02:theme:0.1.15")
-    implementation("dev.n2k02:updater:0.1.39")
+    implementation("dev.n2k02:theme:0.1.18")
+    implementation("dev.n2k02:updater:0.1.45")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // Android's own is only a stub in unit tests
 }
 
  

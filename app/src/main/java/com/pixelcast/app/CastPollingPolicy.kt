@@ -12,3 +12,17 @@ internal object CastPollingPolicy {
         else -> 5L
     }
 }
+
+/** What the TV is doing. It takes two questions, and the video can end between them. */
+internal data class TvMoment(val state: String, val positionMs: Long?, val durationMs: Long?) {
+    companion object {
+        /**
+         * The place is asked first. The other way round, a video that ends in between looks like it
+         * plays at 0:00, and its end is then taken for someone pressing Stop at the beginning.
+         */
+        fun read(place: () -> Pair<Long?, Long?>, state: () -> String): TvMoment {
+            val (position, duration) = place()
+            return TvMoment(state(), position, duration)
+        }
+    }
+}

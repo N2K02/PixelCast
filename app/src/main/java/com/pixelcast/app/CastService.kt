@@ -16,6 +16,7 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -31,7 +32,8 @@ import java.util.concurrent.TimeUnit
  * Owns one cast session: serves the file (and subtitles) to the TV, sends it DLNA commands,
  * polls the TV for position and volume, and shows the media notification
  * (play/pause, seek bar, back/forward 10 s, stop). While casting, the phone's volume
- * buttons change the TV's volume.
+ * buttons change the TV's volume. Several files play one after another, and long videos
+ * continue from where they were left.
  */
 class CastService : Service() {
 
@@ -47,6 +49,10 @@ class CastService : Service() {
         /** TV volume 0–100, or -1 if the TV doesn't let us change it. */
         val volume: Int = -1,
         val muted: Boolean = false,
+        val hasPrevious: Boolean = false,
+        val hasNext: Boolean = false,
+        /** "2 of 5" when several files were picked, otherwise empty. */
+        val queueLabel: String = "",
     )
 
     companion object {
@@ -63,13 +69,17 @@ class CastService : Service() {
         const val ACTION_VOLUME = "com.pixelcast.VOLUME"
         const val ACTION_MUTE = "com.pixelcast.MUTE"
 
-        const val EXTRA_URI = "uri"
-        const val EXTRA_MIME = "mime"
-        const val EXTRA_TITLE = "title"
+        const val ACTION_NEXT = "com.pixelcast.NEXT"
+        const val ACTION_PREVIOUS = "com.pixelcast.PREVIOUS"
+
+        // The queue: four lists of the same length, one entry per file ("" = no subtitles).
+        private const val EXTRA_URIS = "uris"
+        private const val EXTRA_MIMES = "mimes"
+        private const val EXTRA_TITLES = "titles"
+        private const val EXTRA_SUBTITLE_URIS = "subtitleUris"
         const val EXTRA_CONTROL_URL = "controlUrl"
         const val EXTRA_TV_NAME = "tvName"
         const val EXTRA_POSITION = "position"
-        const val EXTRA_SUBTITLE_URI = "subtitleUri"
         const val EXTRA_RENDERING_URL = "renderingUrl"
         const val EXTRA_VOLUME = "volume"
 
@@ -78,6 +88,29 @@ class CastService : Service() {
         private const val SKIP_MS = 10_000L
         private const val VOLUME_STEP = 2
         private const val VOLUME_POLL_EVERY = 5 // playing polls; paused polls run every 5s
+        private const val REFUSAL_SHOWN_MS = 5_000L
+
+        // Nothing is playing: give up the foreground service instead of staying forever.
+        private const val STOP_AFTER_FAILURE_MIN = 10L
+        private const val STOP_AFTER_FINISH_MIN = 30L
+        private const val SAVE_POSITION_EVERY = 10 // playing polls
+        private const val RESUME_ATTEMPTS = 4
+
+        fun Intent.putQueue(items: List<CastItem>): Intent = this
+            .putStringArrayListExtra(EXTRA_URIS, ArrayList(items.map { it.uri }))
+            .putStringArrayListExtra(EXTRA_MIMES, ArrayList(items.map { it.mime }))
+            .putStringArrayListExtra(EXTRA_TITLES, ArrayList(items.map { it.title }))
+            .putStringArrayListExtra(EXTRA_SUBTITLE_URIS, ArrayList(items.map { it.subtitleUri.orEmpty() }))
+
+        private fun Intent.queue(): List<CastItem> {
+            val mimes = getStringArrayListExtra(EXTRA_MIMES).orEmpty()
+            val titles = getStringArrayListExtra(EXTRA_TITLES).orEmpty()
+            val subtitles = getStringArrayListExtra(EXTRA_SUBTITLE_URIS).orEmpty()
+            return getStringArrayListExtra(EXTRA_URIS).orEmpty().mapIndexed { i, uri ->
+                CastItem(uri, mimes.getOrNull(i) ?: "video/mp4", titles.getOrNull(i) ?: "Video",
+                    subtitles.getOrNull(i)?.takeIf { it.isNotEmpty() })
+            }
+        }
 
         private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -102,6 +135,16 @@ class CastService : Service() {
     private val io = Executors.newSingleThreadScheduledExecutor()
     private var pollTask: ScheduledFuture<*>? = null
 
+    /** Counts cast requests (main thread), so a Stop can't tear down a cast started right after it. */
+    @Volatile private var castRequests = 0
+
+    private val memory by lazy { PlaybackMemory(getSharedPreferences("pixelcast", MODE_PRIVATE)) }
+    private var queue = CastQueue()
+    private var needsLoad = false        // the TV never got (or refused) the current file
+    private var continueAt = 0L          // jump here once the TV is really playing; 0 = nowhere
+    private var continueAttempts = 0
+    private var idleStop: ScheduledFuture<*>? = null
+
     private var transport: AvTransport? = null
     private var tvName = ""
     private var title = ""
@@ -110,14 +153,16 @@ class CastService : Service() {
     private var positionAt = 0L
     private var durationMs = 0L
     private var started = false      // TV has reported PLAYING at least once
-    private var ended = false        // TV stopped by itself at the end of the file
+    private var ended = false        // TV stopped, at the end of the file or from its own remote
     private var holdPollUntil = 0L   // ignore stale poll results right after a command
     private var failures = 0
     private var message = ""
+    private var refusalUntil = 0L
     private var error = false
 
     // TV volume (RenderingControl). volume = -1 means the TV doesn't support it.
     private var rendering: RenderingControl? = null
+    private var renderingUrl: String? = null
     private var volumeProvider: VolumeProvider? = null
     private var volume = -1
     private var muted = false
@@ -125,7 +170,7 @@ class CastService : Service() {
     private var holdVolumeUntil = 0L  // ignore stale volume reads right after a change
     private var polls = 0
 
-    private var shownMeta: Pair<String, Long>? = null
+    private var shownMeta: Triple<String, String, Long>? = null
     private var shownNotification: Triple<Boolean, String, String>? = null
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -154,27 +199,37 @@ class CastService : Service() {
         when (intent?.action) {
             ACTION_CAST -> {
                 // Must go foreground right away when started with startForegroundService().
-                startForeground(
-                    NOTIFICATION_ID, buildNotification(),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-                )
-                val uri = Uri.parse(intent.getStringExtra(EXTRA_URI) ?: return START_NOT_STICKY)
-                val mime = intent.getStringExtra(EXTRA_MIME) ?: "video/mp4"
-                val newTitle = intent.getStringExtra(EXTRA_TITLE) ?: "Video"
-                val controlUrl = intent.getStringExtra(EXTRA_CONTROL_URL) ?: return START_NOT_STICKY
+                val notification = buildNotification()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID, notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+                val items = intent.queue()
+                val controlUrl = intent.getStringExtra(EXTRA_CONTROL_URL)
+                if (items.isEmpty() || controlUrl == null) {
+                    stopIfIdle()
+                    return START_NOT_STICKY
+                }
                 val newTv = intent.getStringExtra(EXTRA_TV_NAME) ?: "TV"
-                val subtitle = intent.getStringExtra(EXTRA_SUBTITLE_URI)?.let(Uri::parse)
                 val renderingUrl = intent.getStringExtra(EXTRA_RENDERING_URL)
-                io.execute { load(uri, mime, newTitle, controlUrl, newTv, subtitle, renderingUrl) }
+                castRequests++
+                io.execute { load(CastQueue(items), controlUrl, newTv, renderingUrl) }
             }
-            ACTION_PLAY -> io.execute { play() }
-            ACTION_PAUSE -> io.execute { pause() }
-            ACTION_TOGGLE -> io.execute { if (playing) pause() else play() }
-            ACTION_REWIND -> io.execute { seekTo(currentPosition() - SKIP_MS) }
-            ACTION_FORWARD -> io.execute { seekTo(currentPosition() + SKIP_MS) }
+            ACTION_PLAY -> { io.execute { play() }; stopIfIdle() }
+            ACTION_PAUSE -> { io.execute { pause() }; stopIfIdle() }
+            ACTION_TOGGLE -> { io.execute { if (playing) pause() else play() }; stopIfIdle() }
+            ACTION_REWIND -> { io.execute { seekTo(currentPosition() - SKIP_MS) }; stopIfIdle() }
+            ACTION_FORWARD -> { io.execute { seekTo(currentPosition() + SKIP_MS) }; stopIfIdle() }
+            ACTION_NEXT -> { io.execute { skipTo(queue.index + 1) }; stopIfIdle() }
+            ACTION_PREVIOUS -> { io.execute { skipTo(queue.index - 1) }; stopIfIdle() }
             ACTION_SEEK -> {
                 val target = intent.getLongExtra(EXTRA_POSITION, 0)
                 io.execute { seekTo(target) }
+                stopIfIdle()
             }
             ACTION_STOP -> stopCasting()
             ACTION_VOLUME -> {
@@ -193,7 +248,15 @@ class CastService : Service() {
 
     /** Started only to deliver a command, with nothing casting: don't linger. */
     private fun stopIfIdle() {
-        io.execute { if (transport == null) mainHandler.post { stopSelf() } }
+        val seen = castRequests
+        io.execute {
+            if (transport == null) mainHandler.post {
+                if (seen == castRequests) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+        }
     }
 
     /** Called by the system media controls (notification, lock screen, Bluetooth buttons). */
@@ -204,6 +267,8 @@ class CastService : Service() {
         override fun onSeekTo(pos: Long) { io.execute { seekTo(pos) } }
         override fun onRewind() { io.execute { seekTo(currentPosition() - SKIP_MS) } }
         override fun onFastForward() { io.execute { seekTo(currentPosition() + SKIP_MS) } }
+        override fun onSkipToNext() { io.execute { skipTo(queue.index + 1) } }
+        override fun onSkipToPrevious() { io.execute { skipTo(queue.index - 1) } }
         override fun onCustomAction(action: String, extras: Bundle?) {
             when (action) {
                 ACTION_REWIND -> io.execute { seekTo(currentPosition() - SKIP_MS) }
@@ -215,61 +280,88 @@ class CastService : Service() {
 
     // ---------------------------------------------------------------- DLNA (io thread only)
 
-    private fun load(
-        uri: Uri,
-        mime: String,
-        newTitle: String,
-        controlUrl: String,
-        newTv: String,
-        subtitle: Uri?,
-        renderingUrl: String?,
-    ) {
+    private fun load(newQueue: CastQueue, controlUrl: String, newTv: String, newRenderingUrl: String?) {
+        rememberPosition()
         transport?.let { old -> runCatching { old.stop() } }
-        val t = AvTransport(controlUrl)
-        transport = t
-        title = newTitle
+        transport = AvTransport(controlUrl)
+        queue = newQueue
         tvName = newTv
+        renderingUrl = newRenderingUrl
+        rendering = null
+        volume = -1
+        loadCurrent()
+    }
+
+    /** Sends the queue's current file to the TV and starts it. */
+    private fun loadCurrent() {
+        val t = transport ?: return
+        val item = queue.current ?: return
+        cancelIdleStop()
+        title = item.title
         playing = false
         started = false
         ended = false
         failures = 0
         error = false
-        rendering = null
-        volume = -1
+        needsLoad = false
         durationMs = 0
         markPosition(0)
+        continueAt = memory.positionOf(item.uri)
+        continueAttempts = 0
         AppLog.add("CAST", "CAST_START_REQUESTED")
         update("Connecting to $tvName…")
         try {
             acquireLocks()
-            val urls = server.serve(uri, mime, t.host, subtitle)
-            Log.i(TAG, "Casting ${urls.media} to $controlUrl")
-            t.setUri(urls.media, title, mime, urls.subtitle)
+            val urls = server.serve(Uri.parse(item.uri), item.mime, t.host, item.subtitleUri?.let(Uri::parse))
+            Log.i(TAG, "Casting ${urls.media}")
+            t.setUri(urls.media, title, item.mime, urls.subtitle)
             // Some TVs need a moment after SetAVTransportURI before they accept Play.
             retry(times = 4, delayMs = 700) { t.play() }
             playing = true
             markPosition(0)
             holdPolling(3000)
             startPolling()
-            setUpVolume(renderingUrl)
+            if (rendering == null) setUpVolume()
             AppLog.add("CAST", "CAST_PLAYING")
             update("Playing on $tvName")
         } catch (e: Exception) {
             AppLog.add("CAST", "CAST_START_FAILED")
             Log.w(TAG, "Cast failed", e)
+            needsLoad = true
+            rendering = null
+            volume = -1
             useLocalVolume()
             fail("Couldn't play on $tvName: ${e.message}")
+            releaseLocks()
+            stopLater(STOP_AFTER_FAILURE_MIN)
         }
+    }
+
+    private fun skipTo(position: Int) {
+        val target = queue.skipTo(position)
+        if (transport == null || target.index == queue.index) return
+        rememberPosition()
+        queue = target
+        loadCurrent()
     }
 
     private fun play() {
         val t = transport ?: return
-        command("play") { t.play() }
-        if (!error) {
+        if (needsLoad) {
+            loadCurrent()
+            return
+        }
+        val again = ended
+        if (again) acquireLocks()
+        if (command("play") { t.play() }) {
+            cancelIdleStop()
             playing = true
-            // After the video finished, Play starts it again from the beginning.
-            markPosition(if (ended) 0 else positionMs)
+            // After the video finished, Play starts it again from the beginning. The TV may still
+            // say STOPPED for a moment, so wait for it to really play before believing that again.
+            markPosition(if (again) 0 else positionMs)
+            if (again) started = false
             ended = false
+            startPolling()
             update("Playing on $tvName")
         }
     }
@@ -277,28 +369,62 @@ class CastService : Service() {
     private fun pause() {
         val t = transport ?: return
         val pos = currentPosition()
-        command("pause") { t.pause() }
-        if (!error) {
+        if (command("pause") { t.pause() }) {
             playing = false
             markPosition(pos)
+            rememberPosition()
             update("Paused")
         }
     }
 
     private fun seekTo(target: Long) {
         val t = transport ?: return
-        val pos = if (durationMs > 0) target.coerceIn(0, durationMs - 1000) else target.coerceAtLeast(0)
-        command("seek") { t.seek(pos) }
-        if (!error) {
+        val pos = SeekLimits.clamp(target, durationMs)
+        if (command("seek") { t.seek(pos) }) {
+            continueAt = 0
             markPosition(pos)
             update(null)
         }
     }
 
+    /** Keeps the place in a long video for next time (or forgets it once it's watched). */
+    private fun rememberPosition() {
+        val item = queue.current ?: return
+        // Not known yet, or the TV hasn't reached the saved place: leave what was saved alone.
+        if (transport == null || durationMs <= 0 || !started || continueAt > 0) return
+        memory.save(item.uri, currentPosition(), durationMs)
+    }
+
+    /** Goes back to the saved place, once the TV is really playing (seeking earlier is refused). */
+    private fun continueFromSavedPlace(t: AvTransport): String? {
+        val target = continueAt
+        return try {
+            t.seek(target)
+            continueAt = 0
+            holdPolling(1500)
+            markPosition(target)
+            "Continuing from ${formatTime(target)}"
+        } catch (e: Exception) {
+            Log.w(TAG, "resume failed", e)
+            if (++continueAttempts >= RESUME_ATTEMPTS) continueAt = 0
+            null
+        }
+    }
+
+    private fun stopLater(minutes: Long) {
+        cancelIdleStop()
+        idleStop = runCatching { io.schedule({ stopCasting() }, minutes, TimeUnit.MINUTES) }.getOrNull()
+    }
+
+    private fun cancelIdleStop() {
+        idleStop?.cancel(false)
+        idleStop = null
+    }
+
     // ---------------------------------------------------------------- TV volume (io thread only)
 
     /** Reads the TV's volume and, if it has one, hands the phone's volume buttons to the TV. */
-    private fun setUpVolume(renderingUrl: String?) {
+    private fun setUpVolume() {
         val r = renderingUrl?.let(::RenderingControl)
         val current = r?.let { runCatching { it.volume() }.getOrNull() }
         if (r == null || current == null) {
@@ -377,7 +503,7 @@ class CastService : Service() {
             }
         } catch (e: Exception) {
             Log.w(TAG, "volume failed", e)
-            update("TV didn't accept the volume change")
+            refused("TV didn't accept the volume change")
         }
     }
 
@@ -390,7 +516,7 @@ class CastService : Service() {
             update(null)
         } catch (e: Exception) {
             Log.w(TAG, "mute failed", e)
-            update("TV didn't accept mute")
+            refused("TV didn't accept mute")
         }
     }
 
@@ -407,43 +533,82 @@ class CastService : Service() {
         }
     }
 
-    private fun command(name: String, block: () -> Unit) {
+    /** Stays on screen long enough to read; the next look at the TV would replace it within a second. */
+    private fun refused(text: String) {
+        refusalUntil = SystemClock.elapsedRealtime() + REFUSAL_SHOWN_MS
+        update(text)
+    }
+
+    /** Runs one TV command. True when the TV accepted it; otherwise the screen says it didn't. */
+    private fun command(name: String, block: () -> Unit): Boolean =
         try {
             block()
             holdPolling(1500)
+            refusalUntil = 0L
+            error = false
+            failures = 0
+            true
         } catch (e: Exception) {
             Log.w(TAG, "$name failed", e)
-            update("TV didn't accept $name: ${e.message}")
+            refused("TV didn't accept $name: ${e.message}")
+            false
         }
-    }
 
     private fun poll() {
         val t = transport ?: return
-        if (SystemClock.elapsedRealtime() < holdPollUntil) return
+        if (needsLoad || SystemClock.elapsedRealtime() < holdPollUntil) return
         try {
-            val state = t.transportState()
-            val (pos, dur) = t.positionInfo()
+            val (state, pos, dur) = TvMoment.read(t::positionInfo, t::transportState)
+            val reached = currentPosition()
             failures = 0
-            if (error) error = false
+            if (error) {
+                error = false
+                cancelIdleStop()
+            }
             if (dur != null && dur > 0) durationMs = dur
             var newMessage: String? = null
             when (state) {
                 "PLAYING" -> {
-                    playing = true; started = true; ended = false; newMessage = "Playing on $tvName"
+                    playing = true; started = true; ended = false
+                    if (pos != null) markPosition(pos)
+                    newMessage = if (continueAt > 0) continueFromSavedPlace(t) else null
+                    if (newMessage == null) newMessage = "Playing on $tvName"
                 }
                 "PAUSED_PLAYBACK" -> {
                     playing = false; newMessage = "Paused"
+                    if (pos != null) markPosition(pos)
                 }
-                "STOPPED", "NO_MEDIA_PRESENT" -> if (started) {
-                    playing = false; ended = true; newMessage = "Finished — press play to watch again"
+                "STOPPED", "NO_MEDIA_PRESENT" -> if (started && !ended) {
+                    markPosition(reached)
+                    rememberPosition()
+                    playing = false
+                    if (!ResumePolicy.finished(reached, durationMs)) {
+                        // Someone pressed Stop on the TV remote: Play goes on from there.
+                        continueAt = reached
+                        continueAttempts = 0
+                        newMessage = "Stopped on the TV"
+                    } else if (queue.hasNext) {
+                        queue = queue.skipTo(queue.index + 1)
+                        loadCurrent()
+                        return
+                    } else {
+                        newMessage = "Finished — press play to watch again"
+                    }
+                    ended = true
+                    releaseLocks()
+                    stopLater(STOP_AFTER_FINISH_MIN)
                 }
+                else -> if (pos != null && !ended) markPosition(pos)
             }
-            if (pos != null) markPosition(pos)
             // Preserve TV volume sync even while transport polling is slowed.
             if (++polls % VOLUME_POLL_EVERY == 0 || !playing) pollVolume()
-            update(newMessage)
+            if (playing && polls % SAVE_POSITION_EVERY == 0) rememberPosition()
+            update(newMessage.takeIf { ended || SystemClock.elapsedRealtime() >= refusalUntil })
         } catch (e: Exception) {
-            if (++failures >= 5) fail("Lost connection to $tvName")
+            if (++failures == 5) {
+                fail("Lost connection to $tvName")
+                stopLater(STOP_AFTER_FAILURE_MIN)
+            }
         }
     }
 
@@ -505,21 +670,29 @@ class CastService : Service() {
 
     private fun stopCasting() {
         AppLog.add("CAST", "CAST_STOP_REQUESTED")
+        val seen = castRequests
         io.execute {
+            rememberPosition()
+            cancelIdleStop()
             pollTask?.cancel(false)
             pollTask = null
             transport?.let { t -> runCatching { t.stop() } }
             transport = null
+            queue = CastQueue()
+            needsLoad = false
             rendering = null
             volume = -1
             useLocalVolume()
             playing = false
             server.shutdown()
             releaseLocks()
-            publish(Status(message = "Stopped"))
+            publish(Status())
             mainHandler.post {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                // A new cast may have been requested while the TV was still answering Stop.
+                if (seen == castRequests) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
         }
     }
@@ -527,6 +700,7 @@ class CastService : Service() {
     override fun onDestroy() {
         AppLog.add("CAST", "CAST_SERVICE_RELEASED")
         pollTask?.cancel(false)
+        idleStop?.cancel(false)
         io.shutdown()
         server.shutdown()
         releaseLocks()
@@ -540,8 +714,10 @@ class CastService : Service() {
         if (wakeLock == null) {
             wakeLock = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PixelCast:cast")
-                .apply { setReferenceCounted(false); acquire(6 * 60 * 60 * 1000L) }
+                .apply { setReferenceCounted(false) }
         }
+        // Not reference counted: a further file in the queue simply restarts the 6 hours.
+        wakeLock?.acquire(6 * 60 * 60 * 1000L)
         if (wifiLock == null) {
             wifiLock = applicationContext.getSystemService(WifiManager::class.java)
                 .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "PixelCast:cast")
@@ -562,7 +738,7 @@ class CastService : Service() {
         if (newMessage != null) message = newMessage
         val position = currentPosition()
 
-        val meta = title to durationMs
+        val meta = Triple(title, tvName, durationMs)
         if (meta != shownMeta) {
             session.setMetadata(
                 MediaMetadata.Builder()
@@ -586,7 +762,9 @@ class CastService : Service() {
                     PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
                         PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SEEK_TO or
                         PlaybackState.ACTION_STOP or PlaybackState.ACTION_FAST_FORWARD or
-                        PlaybackState.ACTION_REWIND
+                        PlaybackState.ACTION_REWIND or
+                        (if (queue.hasNext) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or
+                        (if (queue.hasPrevious) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L)
                 )
                 // With no previous/next actions, Android puts the first two custom
                 // actions in those slots: back 10 s on the left, forward 10 s on the right.
@@ -615,6 +793,9 @@ class CastService : Service() {
                 message = message,
                 volume = if (transport != null) volume else -1,
                 muted = muted,
+                hasPrevious = transport != null && queue.hasPrevious,
+                hasNext = transport != null && queue.hasNext,
+                queueLabel = queue.label,
             )
         )
     }

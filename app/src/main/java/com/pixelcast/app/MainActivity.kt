@@ -7,26 +7,43 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.pixelcast.app.CastService.Companion.putQueue
 import kotlin.concurrent.thread
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
+    private companion object { const val MADE_HERE = "Subtitles made on this phone" }
 
     private val prefs by lazy { getSharedPreferences("pixelcast", MODE_PRIVATE) }
 
-    private var mediaUri: Uri? = null
-    private var mediaTitle by mutableStateOf<String?>(null)
-    private var mediaMime by mutableStateOf("video/mp4")
+    private val memory by lazy { PlaybackMemory(prefs) }
+    private var resumeEnabled by mutableStateOf(true)
+
+    /** The picked files, in playing order. Subtitles apply when there is just one. */
+    private val media = mutableStateListOf<CastItem>()
+    private val mediaUri: Uri? get() = media.singleOrNull()?.uri?.let(Uri::parse)
+    private var continuesAt by mutableStateOf(0L)
     private var subtitleUri: Uri? = null
     private var subtitleName by mutableStateOf<String?>(null)
+
+    private val models by lazy { SpeechModels(this) }
+    private val made by lazy { MadeSubtitles(this) }
+    private var readyLanguages by mutableStateOf(emptySet<SpeechLanguage>())
+    private var autoSubtitles by mutableStateOf(false)
+    private var suggestedLanguage by mutableStateOf(SpeechLanguage.ENGLISH)
 
     private val tvs = mutableStateListOf<Renderer>()
     private var selected by mutableStateOf<Renderer?>(null)
@@ -34,13 +51,15 @@ class MainActivity : ComponentActivity() {
     private var searchHint by mutableStateOf("")
     private var castStatus by mutableStateOf(CastService.status)
 
-    private val pickMedia = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            // Keep access after the app restarts, so the last file is still there.
-            runCatching {
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    private val pickMedia = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            // Keep access after the app restarts, so the last files are still there.
+            uris.forEach { uri ->
+                runCatching {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
             }
-            setMedia(uri, remember = true)
+            setMedia(uris, remember = true)
         }
     }
 
@@ -48,8 +67,21 @@ class MainActivity : ComponentActivity() {
         if (uri != null) setSubtitle(uri)
     }
 
-    private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var localNetworkBlocked by mutableStateOf(false)
+    private var afterLocalNetwork: (() -> Unit)? = null
+    private var openSettingsIfRefused = false
+    private val permissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            localNetworkBlocked = LocalNetworkAccess.needed(this)
+            val next = afterLocalNetwork
+            afterLocalNetwork = null
+            if (!localNetworkBlocked) next?.invoke()
+            // Android stops asking after two refusals; its settings page is then the only way.
+            else if (openSettingsIfRefused && !shouldShowRequestPermissionRationale(LocalNetworkAccess.PERMISSION)) {
+                openAppSettings()
+            }
+            openSettingsIfRefused = false
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -57,18 +89,50 @@ class MainActivity : ComponentActivity() {
         LiveUpdater.init(this)
         restoreLast()
         handleShare(intent)
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (savedInstanceState == null) {
+            // One request for both: Android drops a second one made while the first is showing.
+            val wanted = buildList {
+                if (LocalNetworkAccess.needed(this@MainActivity)) add(LocalNetworkAccess.PERMISSION)
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (LocalNetworkAccess.PERMISSION in wanted) afterLocalNetwork = ::findTvs else findTvs()
+            if (wanted.isNotEmpty()) permissions.launch(wanted.toTypedArray())
+        } else {
+            localNetworkBlocked = LocalNetworkAccess.needed(this)
         }
-        if (savedInstanceState == null) findTvs()
 
         val actions = UiActions(
             pickMedia = { pickMedia.launch(arrayOf("video/*", "audio/*")) },
             // .srt files have no reliable MIME type, so show everything and check the name.
             pickSubtitle = { pickSubtitle.launch(arrayOf("*/*")) },
-            clearSubtitle = { clearSubtitle() },
+            allowLocalNetwork = {
+                openSettingsIfRefused = true
+                askLocalNetwork(::findTvs)
+            },
+            setResume = {
+                memory.enabled = it
+                resumeEnabled = it
+                refreshContinuesAt()
+            },
+            next = { send(CastService.ACTION_NEXT) },
+            previous = { send(CastService.ACTION_PREVIOUS) },
+            clearSubtitle = {
+                if (subtitleName == MADE_HERE) media.singleOrNull()?.let { made.decline(it.uri) }
+                clearSubtitle()
+            },
+            makeSubtitles = ::makeSubtitles,
+            cancelSubtitles = { SubtitleService.cancel(this) },
+            setAutoSubtitles = {
+                autoSubtitles = it
+                prefs.edit().putBoolean("autoSubtitles", it).apply()
+                considerSubtitles()
+            },
+            removeLanguage = {
+                models.remove(it)
+                refreshLanguages()
+            },
             findTvs = ::findTvs,
             selectTv = { selected = it },
             cast = ::cast,
@@ -91,12 +155,20 @@ class MainActivity : ComponentActivity() {
             toggleMute = { send(CastService.ACTION_MUTE) },
         )
         setContent {
+            val work by SubtitleService.work.collectAsState()
+            LaunchedEffect(work.phase) { onSubtitleWork(work) }
             PixelCastTheme {
                 CastScreen(
                     UiState(
-                        mediaTitle = mediaTitle,
-                        mediaMime = mediaMime,
+                        media = media.toList(),
+                        continuesAtMs = continuesAt,
+                        resumeEnabled = resumeEnabled,
+                        localNetworkBlocked = localNetworkBlocked,
                         subtitleName = subtitleName,
+                        subtitleWork = work,
+                        readyLanguages = readyLanguages,
+                        suggestedLanguage = suggestedLanguage,
+                        autoSubtitles = autoSubtitles,
                         tvs = tvs.toList(),
                         selected = selected,
                         searching = searching,
@@ -117,8 +189,18 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         LiveUpdater.onResume(this)
-        CastService.listener = { castStatus = it }
+        CastService.listener = {
+            // The saved place changes when a cast pauses, stops or moves on.
+            if (it.playing != castStatus.playing || it.active != castStatus.active) refreshContinuesAt()
+            castStatus = it
+        }
         castStatus = CastService.status
+        refreshContinuesAt()
+        // Allowed in Android's settings meanwhile?
+        if (localNetworkBlocked && !LocalNetworkAccess.needed(this)) {
+            localNetworkBlocked = false
+            findTvs()
+        }
     }
 
     override fun onPause() {
@@ -130,42 +212,111 @@ class MainActivity : ComponentActivity() {
 
     @Suppress("DEPRECATION")
     private fun handleShare(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
-        val uri = if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM)
-        } ?: return
+        val uris: List<Uri> = when (intent?.action) {
+            Intent.ACTION_SEND -> listOfNotNull(
+                if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            )
+            Intent.ACTION_SEND_MULTIPLE ->
+                if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+                else intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+            else -> return
+        }
         // Shared files are only readable for this session, so don't remember them.
-        setMedia(uri, remember = false)
+        if (uris.isNotEmpty()) setMedia(uris, remember = false)
     }
 
-    private fun setMedia(uri: Uri, remember: Boolean) {
+    private fun setMedia(uris: List<Uri>, remember: Boolean) {
         // Subtitles belong to one video. A shared (not remembered) video leaves the
         // remembered video's subtitles saved for next time.
-        if (uri != mediaUri) clearSubtitle(forget = remember)
-        mediaUri = uri
-        mediaMime = contentResolver.getType(uri) ?: "video/mp4"
-        mediaTitle = displayName(uri)
+        if (uris.singleOrNull() != mediaUri || uris.size > 1) clearSubtitle(forget = remember)
+        media.clear()
+        media += uris.distinct().map { uri ->
+            CastItem(uri.toString(), runCatching { contentResolver.getType(uri) }.getOrNull() ?: "video/mp4", displayName(uri))
+        }
+        refreshContinuesAt()
         if (remember) {
-            prefs.edit()
-                .putString("mediaUri", uri.toString())
-                .putString("mediaMime", mediaMime)
-                .putString("mediaTitle", mediaTitle)
+            val saved = JSONArray()
+            media.forEach { saved.put(JSONObject().put("uri", it.uri).put("mime", it.mime).put("title", it.title)) }
+            prefs.edit().putString("media", saved.toString())
+                // Written by versions that kept a single file.
+                .remove("mediaUri").remove("mediaMime").remove("mediaTitle")
                 .apply()
         }
+        considerSubtitles()
+    }
+
+    // ---------------------------------------------------------------- subtitles made on this phone
+
+    private fun refreshLanguages() {
+        readyLanguages = SpeechLanguage.entries.filter(models::ready).toSet()
+        autoSubtitles = prefs.getBoolean("autoSubtitles", false) && readyLanguages.isNotEmpty()
+    }
+
+    /** Uses subtitles made earlier for this video, or makes them if the user wants that for every video. */
+    private fun considerSubtitles() {
+        val item = media.singleOrNull() ?: return
+        if (item.mime.startsWith("audio") || subtitleUri != null) return
+        useMade(item)
+        thread(name = "language") {
+            // The file may name its language; otherwise the last one used is the best guess.
+            val spoken = SpeechLanguage.of(SubtitleMaker(this).spokenLanguage(Uri.parse(item.uri)))
+                ?: SpeechLanguage.named(prefs.getString("speechLanguage", null)) ?: SpeechLanguage.ENGLISH
+            runOnUiThread {
+                if (media.singleOrNull() != item) return@runOnUiThread
+                suggestedLanguage = spoken
+                if (AutoSubtitles.shouldStart(this, autoSubtitles, item.mime, subtitleUri != null || made.declined(item.uri),
+                        models.ready(spoken), SubtitleService.work.value.busy)) SubtitleService.start(this, item, spoken)
+            }
+        }
+    }
+
+    private fun useMade(item: CastItem) {
+        val file = made.of(item.uri) ?: return
+        subtitleUri = Uri.fromFile(file)
+        subtitleName = MADE_HERE
+    }
+
+    private fun makeSubtitles(language: SpeechLanguage) {
+        val item = media.singleOrNull() ?: return
+        prefs.edit().putString("speechLanguage", language.name).apply()
+        SubtitleService.seen()
+        SubtitleService.start(this, item, language)
+    }
+
+    private fun onSubtitleWork(work: SubtitleWork) {
+        refreshLanguages()
+        if (work.phase == SubtitleWork.Phase.DONE) {
+            media.singleOrNull()?.takeIf { it.uri == work.video && subtitleUri == null }?.let(::useMade)
+            SubtitleService.seen()
+        }
+    }
+
+    private fun rememberedMedia(): List<CastItem> {
+        val saved = prefs.getString("media", null)
+        if (saved != null) return runCatching {
+            val list = JSONArray(saved)
+            List(list.length()) { list.getJSONObject(it) }
+                .map { CastItem(it.getString("uri"), it.getString("mime"), it.getString("title")) }
+        }.getOrDefault(emptyList())
+        val old = prefs.getString("mediaUri", null) ?: return emptyList()
+        return listOf(CastItem(old, prefs.getString("mediaMime", null) ?: "video/mp4", prefs.getString("mediaTitle", null) ?: "Video"))
+    }
+
+    private fun refreshContinuesAt() {
+        continuesAt = media.singleOrNull()?.let { memory.positionOf(it.uri) } ?: 0L
     }
 
     private fun setSubtitle(uri: Uri) {
         val name = displayName(uri)
-        if (!name.endsWith(".srt", ignoreCase = true)) {
-            Toast.makeText(this, "Choose an .srt subtitle file", Toast.LENGTH_LONG).show()
+        if (!SubtitleText.supported(name)) {
+            Toast.makeText(this, "Choose an .srt or .vtt subtitle file", Toast.LENGTH_LONG).show()
             return
         }
         subtitleUri = uri
         subtitleName = name
         // Remember subtitles only for the remembered video (not for one shared in).
-        val rememberedVideo = mediaUri != null && prefs.getString("mediaUri", null) == mediaUri.toString()
+        val rememberedVideo = mediaUri != null && rememberedMedia().singleOrNull()?.uri == mediaUri.toString()
         if (rememberedVideo && runCatching {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }.isSuccess
@@ -209,7 +360,24 @@ class MainActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- TVs
 
+    private fun askLocalNetwork(next: () -> Unit) {
+        afterLocalNetwork = next
+        permissions.launch(arrayOf(LocalNetworkAccess.PERMISSION))
+    }
+
+    private fun openAppSettings() {
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            )
+        }
+    }
+
     private fun findTvs() {
+        if (LocalNetworkAccess.needed(this)) {
+            askLocalNetwork(::findTvs)
+            return
+        }
         if (searching) return
         searching = true
         searchHint = "Looking for TVs on your Wi-Fi…"
@@ -236,8 +404,12 @@ class MainActivity : ComponentActivity() {
     // ---------------------------------------------------------------- casting
 
     private fun cast() {
-        val uri = mediaUri ?: return
+        if (media.isEmpty()) return
         val tv = selected ?: return
+        if (LocalNetworkAccess.needed(this)) {
+            askLocalNetwork(::cast)
+            return
+        }
         prefs.edit()
             .putString("tvName", tv.name)
             .putString("tvControl", tv.controlUrl)
@@ -246,13 +418,10 @@ class MainActivity : ComponentActivity() {
         startForegroundService(
             Intent(this, CastService::class.java)
                 .setAction(CastService.ACTION_CAST)
-                .putExtra(CastService.EXTRA_URI, uri.toString())
-                .putExtra(CastService.EXTRA_MIME, mediaMime)
-                .putExtra(CastService.EXTRA_TITLE, mediaTitle)
+                .putQueue(media.map { it.copy(subtitleUri = subtitleUri?.toString().takeIf { _ -> media.size == 1 }) })
                 .putExtra(CastService.EXTRA_CONTROL_URL, tv.controlUrl)
                 .putExtra(CastService.EXTRA_TV_NAME, tv.name)
                 .putExtra(CastService.EXTRA_RENDERING_URL, tv.renderingUrl)
-                .putExtra(CastService.EXTRA_SUBTITLE_URI, subtitleUri?.toString())
         )
     }
 
@@ -263,16 +432,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun restoreLast() {
-        prefs.getString("mediaUri", null)?.let { saved ->
-            val uri = Uri.parse(saved)
-            val stillReadable = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
-            if (stillReadable) {
-                mediaUri = uri
-                mediaMime = prefs.getString("mediaMime", null) ?: "video/mp4"
-                mediaTitle = prefs.getString("mediaTitle", null) ?: "Video"
-                restoreSubtitle(saved)
-            }
-        }
+        resumeEnabled = memory.enabled
+        refreshLanguages()
+        val readable = contentResolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri.toString() }.toSet()
+        media += rememberedMedia().filter { it.uri in readable }
+        media.singleOrNull()?.let { restoreSubtitle(it.uri) }
+        considerSubtitles()
+        refreshContinuesAt()
         val name = prefs.getString("tvName", null)
         val control = prefs.getString("tvControl", null)
         if (name != null && control != null) {

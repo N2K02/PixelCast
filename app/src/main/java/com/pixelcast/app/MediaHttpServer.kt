@@ -1,6 +1,7 @@
 package com.pixelcast.app
 
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.net.Uri
 import android.util.Log
 import android.webkit.MimeTypeMap
@@ -110,32 +111,24 @@ class MediaHttpServer(context: Context) {
         } catch (e: IOException) {
             // Normal when the TV seeks or stops: it just drops the connection.
             Log.d("MediaHttpServer", "connection ended: ${e.message}")
+        } catch (e: RuntimeException) {
+            // E.g. access to the file was withdrawn. This thread is ours: letting it throw closes the app.
+            Log.w("MediaHttpServer", "request failed: ${e.javaClass.simpleName}")
         }
     }
 
-    private fun stream(item: Served, method: String, range: String?, out: BufferedOutputStream) {
+    private fun stream(item: Served, method: String, rangeHeader: String?, out: BufferedOutputStream) {
         val afd = resolver.openAssetFileDescriptor(item.uri, "r") ?: run {
             out.write(simple("404 Not Found")); out.flush(); return
         }
         afd.use {
             val total = if (afd.length >= 0) afd.length else afd.parcelFileDescriptor.statSize
-            var start = 0L
-            var end = total - 1
-            var partial = false
-            range?.let { r ->
-                Regex("bytes=(\\d*)-(\\d*)").find(r)?.let { m ->
-                    val a = m.groupValues[1]
-                    val b = m.groupValues[2]
-                    if (a.isNotEmpty()) {
-                        start = a.toLong()
-                        if (b.isNotEmpty()) end = minOf(b.toLong(), total - 1)
-                    } else if (b.isNotEmpty()) {
-                        start = maxOf(0L, total - b.toLong()) // "bytes=-500": last 500 bytes
-                    }
-                    partial = true
-                }
+            if (total < 0) {
+                streamUnknownLength(item, method, afd, out)
+                return
             }
-            if (total <= 0 || start >= total || end < start) {
+            val range = HttpRange.parse(rangeHeader, total)
+            if (range == HttpRange.Unsatisfiable) {
                 out.write(
                     ("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\n" +
                         "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray()
@@ -143,6 +136,9 @@ class MediaHttpServer(context: Context) {
                 out.flush()
                 return
             }
+            val partial = range is HttpRange.Part
+            val start = if (range is HttpRange.Part) range.start else 0L
+            val end = if (range is HttpRange.Part) range.end else total - 1
             val length = end - start + 1
             val head = buildString {
                 append(if (partial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
@@ -175,6 +171,16 @@ class MediaHttpServer(context: Context) {
         }
     }
 
+    /** Some cloud providers don't know the size: send it all in one go, without seeking. */
+    private fun streamUnknownLength(item: Served, method: String, afd: AssetFileDescriptor, out: BufferedOutputStream) {
+        out.write(
+            ("HTTP/1.1 200 OK\r\nContent-Type: ${item.mime}\r\nAccept-Ranges: none\r\n" +
+                "transferMode.dlna.org: Streaming\r\nConnection: close\r\n\r\n").toByteArray(Charsets.ISO_8859_1)
+        )
+        if (method == "GET") afd.createInputStream().use { it.copyTo(out, 64 * 1024) }
+        out.flush()
+    }
+
     private fun sendSubtitle(item: Served, method: String, out: BufferedOutputStream) {
         val bytes = item.subtitle?.let { uri ->
             runCatching {
@@ -187,7 +193,7 @@ class MediaHttpServer(context: Context) {
                         if (n < 0) break
                         data.write(buf, 0, n)
                     }
-                    data.toByteArray().takeIf { it.size <= MAX_SUBTITLE_BYTES }
+                    data.toByteArray().takeIf { it.size <= MAX_SUBTITLE_BYTES }?.let(SubtitleText::toSrt)
                 }
             }.getOrNull()
         }
