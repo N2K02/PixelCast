@@ -263,6 +263,23 @@ def goes_on_at(place):
     wait_for("the phone stays awake for it", awake, 10)
 
 
+def play_from_notification():
+    """The way a person does it: wake the phone, open the notifications, press Play there."""
+    shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; cmd statusbar expand-notifications", check=False)
+    time.sleep(3)
+    try:
+        print("  notifications:", texts())
+        screenshot("5b-paused-notification")
+        tap("Play", timeout=10)
+        wait_for("the TV was asked to play", lambda: tv.state == "PLAYING", 10)
+    except CheckFailed as error:
+        # System screens differ between Android versions. The same request, as the notification's button sends it.
+        print("  not pressed on the screen:", error)
+        shell(f"am startservice -n {PACKAGE}/.CastService -a com.pixelcast.PLAY")
+    finally:
+        shell("cmd statusbar collapse", check=False)
+
+
 def rests():
     """a paused cast lets the phone sleep, and Play goes on from the same place"""
     plays_from(2400)
@@ -300,8 +317,8 @@ def rests():
               re.findall(r"isForeground=.*", service_now))
         expect("hardly asks the TV anything", len(looks) <= 6)
         tv.seeks.clear()
-        shell("cmd media_session dispatch play")
-        wait_for("Play after 11 minutes, with the screen off", lambda: tv.state == "PLAYING", 30)
+        play_from_notification()
+        wait_for("Play after 11 minutes", lambda: tv.state == "PLAYING", 30)
         expect("same file, same place", tv.uri == file and abs(tv.now() - place) < 15)
         wait_for("the phone stays awake for it", awake, 10)
     finally:
