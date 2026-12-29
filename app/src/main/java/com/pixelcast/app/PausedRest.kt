@@ -58,5 +58,9 @@ internal class PausedRest {
             ended -> 0L
             else -> position
         }
+
+        /** Shown when Android ended the cast by itself. [place] is what the next cast goes on from. */
+        fun endedText(title: String, place: Long): String =
+            if (place > 0) "Cast $title again to go on from ${formatTime(place)}." else "Cast $title again to go on."
     }
 }

@@ -64,6 +64,11 @@ class PausedRestTest {
         assertEquals("not there yet when it was paused", 900_000, PausedRest.placeToGoOn(ended = false, continueAt = 900_000, position = 4_000))
     }
 
+    @Test fun aCastEndedByAndroidSaysHowToGoOn() {
+        assertEquals("Cast Film again to go on from 40:18.", PausedRest.endedText("Film", 2_418_000))
+        assertEquals("Cast Clip again to go on.", PausedRest.endedText("Clip", 0))
+    }
+
     @Test fun theServiceLetsGoAndTakesHoldAgain() {
         val src = listOf(
             File("src/main/java/com/pixelcast/app/CastService.kt"),
@@ -73,5 +78,7 @@ class PausedRestTest {
         assertTrue(src.substringAfter("private fun tvReadsTheFile()").substringBefore("\n    }").contains("acquireLocks()"))
         assertTrue(src.substringAfter("\"PLAYING\" -> {").substringBefore("\"PAUSED_PLAYBACK\"").contains("holdLocks()"))
         assertTrue(src.substringAfter("private fun stopCasting()").substringBefore("releaseLocks()").contains("rest.reset()"))
+        // Only a cast that wasn't stopped says it was ended; Stop forgets the TV first.
+        assertTrue(src.substringAfter("override fun onDestroy()").substringBefore("super.onDestroy()").contains("if (transport != null) sayItEnded()"))
     }
 }

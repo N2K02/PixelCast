@@ -85,6 +85,7 @@ class CastService : Service() {
 
         private const val CHANNEL_ID = "cast"
         private const val NOTIFICATION_ID = 1
+        private const val ENDED_NOTIFICATION_ID = 2
         private const val SKIP_MS = 10_000L
         private const val VOLUME_STEP = 2
         private const val VOLUME_POLL_EVERY = 5 // playing polls; paused polls run every 5s
@@ -174,6 +175,7 @@ class CastService : Service() {
     private var shownNotification: Triple<Boolean, String, String>? = null
 
     private val rest = PausedRest()
+    private var foregroundType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -209,6 +211,8 @@ class CastService : Service() {
                 } else {
                     startForeground(NOTIFICATION_ID, notification)
                 }
+                foregroundType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                notificationManager.cancel(ENDED_NOTIFICATION_ID)
                 val items = intent.queue()
                 val controlUrl = intent.getStringExtra(EXTRA_CONTROL_URL)
                 if (items.isEmpty() || controlUrl == null) {
@@ -653,6 +657,24 @@ class CastService : Service() {
         rememberPosition()
         AppLog.add("CAST", "CAST_RESTING")
         releaseLocks()
+        update(null)
+    }
+
+    /**
+     * Android takes a media service that has been paused for 10 minutes off the foreground and ends it soon
+     * after. A resting cast isn't playing media, it keeps a connection to the TV, so it says exactly that.
+     */
+    private fun showWhatWeDo() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || transport == null) return
+        val type = when {
+            playing -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            rest.resting -> ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            else -> foregroundType
+        }
+        if (type == foregroundType) return
+        runCatching { startForeground(NOTIFICATION_ID, buildNotification(), type) }
+            .onSuccess { foregroundType = type }
+            .onFailure { Log.w(TAG, "foreground type", it) }
     }
 
     /** On a thread of the file server: the TV plays on (or fills its buffer), so the phone has to stay awake. */
@@ -758,7 +780,26 @@ class CastService : Service() {
         releaseLocks()
         session.isActive = false
         session.release()
+        if (transport != null) sayItEnded()
         super.onDestroy()
+    }
+
+    /** Android ended the cast, not the user: no dead Play button in the app, and a word on how to go on. */
+    private fun sayItEnded() {
+        AppLog.add("CAST", "CAST_ENDED_BY_SYSTEM")
+        val text = PausedRest.endedText(title, queue.current?.let { memory.positionOf(it.uri) } ?: 0L)
+        transport = null
+        publish(Status())
+        notificationManager.notify(
+            ENDED_NOTIFICATION_ID,
+            Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_cast)
+                .setContentTitle("The cast to $tvName has ended")
+                .setContentText(text)
+                .setContentIntent(openAppIntent())
+                .setAutoCancel(true)
+                .build()
+        )
     }
 
     @Synchronized
@@ -838,6 +879,7 @@ class CastService : Service() {
             notificationManager.notify(NOTIFICATION_ID, buildNotification())
             shownNotification = shown
         }
+        showWhatWeDo()
 
         publish(
             Status(

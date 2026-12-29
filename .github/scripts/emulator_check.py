@@ -292,9 +292,12 @@ def rests():
         wait_for("it was only filling its buffer: asleep again", lambda: not awake(), 100, 2)
         print(shell("dumpsys deviceidle force-idle", check=False).strip())
         time.sleep(max(0, 660 - (time.time() - began)))
+        service_now = shell(f"dumpsys activity services {PACKAGE}")
+        print(shell(f"logcat -d -s ActivityManager | grep {PACKAGE} | tail -12", check=False).strip())
+        expect("Android has not ended the paused cast", "CastService" in service_now and "isForeground=true" in service_now)
         looks = [at for at, action in tv.log if action == "GetPositionInfo" and at > time.time() - 120]
         print(f"  paused for {time.time() - began:.0f} s, asked the TV {len(looks)} times in the last 2 minutes; service:",
-              re.findall(r"isForeground=\w+", shell(f"dumpsys activity services {PACKAGE}")))
+              re.findall(r"isForeground=.*", service_now))
         expect("hardly asks the TV anything", len(looks) <= 6)
         tv.seeks.clear()
         shell("cmd media_session dispatch play")
@@ -342,6 +345,21 @@ def rests():
     tap("Stop casting")
     see("Nothing chosen yet")
     wait_for("Stop lets go of everything", lambda: not awake() and "CastService" not in shell(f"dumpsys activity services {PACKAGE}"), 20)
+
+
+def says_it_ended():
+    """if Android ends the cast by itself, the phone says so, and nothing pretends to be playing"""
+    cast("one.mp4")
+    see("Playing on PretendTV")
+    shell(f"am stopservice -n {PACKAGE}/.CastService")
+    see("Nothing chosen yet")
+    wait_for("the Play button is gone", lambda: "Stop casting" not in texts(), 10)
+    wait_for("the phone says the cast ended", lambda: "The cast to PretendTV has ended" in shell("dumpsys notification --noredact"), 10)
+    expect("as a message of its own", f"{PACKAGE}|2|" in shell("cmd notification list"))
+    expect("and may sleep", not awake())
+    cast("one.mp4")
+    see("Playing on PretendTV")
+    wait_for("a new cast takes the message away", lambda: f"{PACKAGE}|2|" not in shell("cmd notification list"), 10)
 
 
 def listens():
@@ -405,4 +423,4 @@ def looks():
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", 8200), Control)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    run(PACKAGE, [starts, casts, moves_on, resumes, recovers, rests, listens, looks])
+    run(PACKAGE, [starts, casts, moves_on, resumes, recovers, rests, says_it_ended, listens, looks])
