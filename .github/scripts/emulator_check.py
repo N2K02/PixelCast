@@ -29,6 +29,7 @@ class Tv:
     state, position, duration, volume, muted = "NO_MEDIA_PRESENT", 0.0, HOUR, 20, 0
     uri, metadata, seeks, plays, refuse = "", "", [], 0, ""
     since = time.time()
+    forgot = False  # it let go of the file, and plays only once it gets it again
     log = []
 
     def now(self):
@@ -55,14 +56,14 @@ class Control(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
         action = self.headers["SOAPACTION"].strip('"').split("#")[1]
-        if action == tv.refuse:
+        if tv.refuse in (action, "everything") or (tv.forgot and action == "Play"):
             self.answer(500, "<errorCode>701</errorCode><errorDescription>Transition not available</errorDescription>")
             return
         tv.log.append((time.time(), action))
         value = lambda tag: unescape(re.search(f"<{tag}>(.*?)</{tag}>", body, re.S).group(1))
         out = ""
         if action == "SetAVTransportURI":
-            tv.uri, tv.metadata = value("CurrentURI"), value("CurrentURIMetaData")
+            tv.uri, tv.metadata, tv.forgot = value("CurrentURI"), value("CurrentURIMetaData"), False
             tv.set("STOPPED", 0)
         elif action == "Play":
             tv.plays += 1
@@ -246,6 +247,103 @@ def recovers():
     see("Playing on PretendTV", 30)
 
 
+def awake():
+    """Whether the cast keeps the phone from sleeping right now."""
+    return bool(re.search(r"PARTIAL_WAKE_LOCK\s+'PixelCast:cast'", shell("dumpsys power")))
+
+
+def expect(name, good):
+    if not good:
+        raise CheckFailed(name)
+    ok(name)
+
+
+def goes_on_at(place):
+    wait_for(f"the TV plays on at {clock(place)}", lambda: tv.state == "PLAYING" and any(abs(s - place) <= 15 for s in tv.seeks))
+    wait_for("the phone stays awake for it", awake, 10)
+
+
+def rests():
+    """a paused cast lets the phone sleep, and Play goes on from the same place"""
+    plays_from(2400)
+    expect("the phone stays awake while the TV plays", awake())
+    file = tv.uri
+
+    tap("Pause")
+    see("Paused")
+    tv.seeks.clear()
+    time.sleep(20)
+    expect("a short pause changes nothing", awake() and tv.uri == file)
+    tap("Play")
+    wait_for("the TV plays again", lambda: tv.state == "PLAYING")
+
+    time.sleep(5)
+    tap("Pause")
+    see("Paused")
+    began, place = time.time(), tv.now()
+    shell("input keyevent KEYCODE_SLEEP; dumpsys battery unplug")
+    try:
+        time.sleep(240)
+        expect("still awake after 4 minutes", awake())
+        wait_for("the phone may sleep", lambda: not awake(), 100, 2)
+        print(f"  let go after {time.time() - began:.0f} s")
+        fetch({"Range": "bytes=0-99999"})
+        wait_for("the TV reading the file wakes it", awake, 5, 0.5)
+        wait_for("it was only filling its buffer: asleep again", lambda: not awake(), 100, 2)
+        print(shell("dumpsys deviceidle force-idle", check=False).strip())
+        time.sleep(max(0, 660 - (time.time() - began)))
+        looks = [at for at, action in tv.log if action == "GetPositionInfo" and at > time.time() - 120]
+        print(f"  paused for {time.time() - began:.0f} s, asked the TV {len(looks)} times in the last 2 minutes; service:",
+              re.findall(r"isForeground=\w+", shell(f"dumpsys activity services {PACKAGE}")))
+        expect("hardly asks the TV anything", len(looks) <= 6)
+        tv.seeks.clear()
+        shell("cmd media_session dispatch play")
+        wait_for("Play after 11 minutes, with the screen off", lambda: tv.state == "PLAYING", 30)
+        expect("same file, same place", tv.uri == file and abs(tv.now() - place) < 15)
+        wait_for("the phone stays awake for it", awake, 10)
+    finally:
+        shell("dumpsys deviceidle unforce; dumpsys battery reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", check=False)
+    time.sleep(3)
+    launch(PACKAGE, ".MainActivity")
+    see("Playing on PretendTV")
+
+    place = tv.now()
+    tv.set("STOPPED", 0)
+    see("Stopped on the TV")
+    wait_for("a stop on the TV lets the phone sleep", lambda: not awake(), 10)
+    tv.seeks.clear()
+    tv.set("PLAYING", 0)
+    fetch()
+    goes_on_at(place)  # started again with the TV remote
+
+    time.sleep(3)
+    place = tv.now()
+    tv.set("NO_MEDIA_PRESENT", 0)
+    tv.forgot = True
+    see("Stopped on the TV")
+    tv.seeks.clear()
+    tap("Play")
+    wait_for("the TV got the file again", lambda: tv.uri != file)
+    goes_on_at(place)
+
+    time.sleep(3)
+    place = tv.now()
+    tv.set("STOPPED", 0)
+    see("Stopped on the TV")
+    tv.refuse = "everything"
+    tap("Play")
+    see("Couldn't play on PretendTV", 60)
+    wait_for("nothing kept awake for a TV that is off", lambda: not awake(), 10)
+    tv.refuse = ""
+    tv.seeks.clear()
+    tap("Play")
+    goes_on_at(place)
+
+    tap("Stop casting")
+    see("Nothing chosen yet")
+    wait_for("Stop lets go of everything", lambda: not awake() and "CastService" not in shell(f"dumpsys activity services {PACKAGE}"), 20)
+
+
 def listens():
     """subtitles are written from a video's own sound, on the phone, and reach the TV"""
     service("STOP")
@@ -307,4 +405,4 @@ def looks():
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", 8200), Control)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    run(PACKAGE, [starts, casts, moves_on, resumes, recovers, listens, looks])
+    run(PACKAGE, [starts, casts, moves_on, resumes, recovers, rests, listens, looks])

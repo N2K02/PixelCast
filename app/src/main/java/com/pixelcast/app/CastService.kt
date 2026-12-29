@@ -129,7 +129,7 @@ class CastService : Service() {
 
     private lateinit var session: MediaSession
     private lateinit var notificationManager: NotificationManager
-    private val server by lazy { MediaHttpServer(this) }
+    private val server by lazy { MediaHttpServer(this, ::tvReadsTheFile) }
 
     // Every DLNA call and every state change happens on this one thread, so no locking is needed.
     private val io = Executors.newSingleThreadScheduledExecutor()
@@ -173,6 +173,7 @@ class CastService : Service() {
     private var shownMeta: Triple<String, String, Long>? = null
     private var shownNotification: Triple<Boolean, String, String>? = null
 
+    private val rest = PausedRest()
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -292,11 +293,12 @@ class CastService : Service() {
         loadCurrent()
     }
 
-    /** Sends the queue's current file to the TV and starts it. */
-    private fun loadCurrent() {
+    /** Sends the queue's current file to the TV and starts it, at [from] or else where it was left before. */
+    private fun loadCurrent(from: Long? = null) {
         val t = transport ?: return
         val item = queue.current ?: return
         cancelIdleStop()
+        rest.reset()
         title = item.title
         playing = false
         started = false
@@ -306,7 +308,7 @@ class CastService : Service() {
         needsLoad = false
         durationMs = 0
         markPosition(0)
-        continueAt = memory.positionOf(item.uri)
+        continueAt = from ?: memory.positionOf(item.uri)
         continueAttempts = 0
         AppLog.add("CAST", "CAST_START_REQUESTED")
         update("Connecting to $tvName…")
@@ -348,12 +350,28 @@ class CastService : Service() {
     private fun play() {
         val t = transport ?: return
         if (needsLoad) {
-            loadCurrent()
+            loadCurrent(continueAt)
             return
         }
+        val rested = rest.resting
+        var lost = false
+        if (rested) {
+            // Much can have happened while the phone slept: the TV went off, stopped, or already plays on.
+            acquireLocks()
+            holdPollUntil = 0L
+            val before = failures
+            poll()
+            if (playing || needsLoad) {
+                pollSoon()
+                return
+            }
+            lost = failures > before || server.moved(t.host)
+        }
         val again = ended
+        val place = PausedRest.placeToGoOn(again, continueAt, currentPosition())
         if (again) acquireLocks()
-        if (command("play") { t.play() }) {
+        if (!lost && command("play") { t.play() }) {
+            rest.reset()
             cancelIdleStop()
             playing = true
             // After the video finished, Play starts it again from the beginning. The TV may still
@@ -361,8 +379,11 @@ class CastService : Service() {
             markPosition(if (again) 0 else positionMs)
             if (again) started = false
             ended = false
-            startPolling()
+            pollSoon()
             update("Playing on $tvName")
+        } else if (rested || again) {
+            // The TV let go of the file in the meantime: send it again and go on from the same place.
+            loadCurrent(place)
         }
     }
 
@@ -569,6 +590,9 @@ class CastService : Service() {
             var newMessage: String? = null
             when (state) {
                 "PLAYING" -> {
+                    // Also started again with the TV remote, after a stop or a long pause.
+                    if (ended) cancelIdleStop()
+                    holdLocks()
                     playing = true; started = true; ended = false
                     if (pos != null) markPosition(pos)
                     newMessage = if (continueAt > 0) continueFromSavedPlace(t) else null
@@ -596,6 +620,7 @@ class CastService : Service() {
                     }
                     ended = true
                     releaseLocks()
+                    rest.restNow()
                     stopLater(STOP_AFTER_FINISH_MIN)
                 }
                 else -> if (pos != null && !ended) markPosition(pos)
@@ -616,15 +641,40 @@ class CastService : Service() {
         if (pollTask == null) scheduleNextPoll(1L)
     }
 
+    /** Doesn't wait for the next look, which can be half a minute away after a long pause. */
+    private fun pollSoon() {
+        pollTask?.cancel(false)
+        scheduleNextPoll(1L)
+    }
+
+    /** A paused cast doesn't keep the phone awake for hours; see [PausedRest]. */
+    private fun restIfPaused() {
+        if (transport == null || !rest.look(playing, SystemClock.elapsedRealtime())) return
+        rememberPosition()
+        AppLog.add("CAST", "CAST_RESTING")
+        releaseLocks()
+    }
+
+    /** On a thread of the file server: the TV plays on (or fills its buffer), so the phone has to stay awake. */
+    private fun tvReadsTheFile() {
+        if (!rest.resting) return
+        synchronized(rest) {
+            if (!rest.wakeForTv(SystemClock.elapsedRealtime())) return
+            acquireLocks()
+        }
+        runCatching { io.execute { if (transport != null) pollSoon() } }
+    }
+
     /** One scheduled task at a time; paused/finished TV sessions do not need 1Hz UPnP traffic. */
     private fun scheduleNextPoll(delaySeconds: Long) {
         pollTask = runCatching {
             io.schedule({
                 try {
                     poll()
+                    restIfPaused()
                 } finally {
                     val next = CastPollingPolicy.delaySeconds(
-                        active = transport != null, playing = playing)
+                        active = transport != null, playing = playing, resting = rest.resting, watched = listener != null)
                     if (next != null && !io.isShutdown) scheduleNextPoll(next)
                     else pollTask = null
                 }
@@ -684,6 +734,7 @@ class CastService : Service() {
             volume = -1
             useLocalVolume()
             playing = false
+            rest.reset()
             server.shutdown()
             releaseLocks()
             publish(Status())
@@ -702,6 +753,7 @@ class CastService : Service() {
         pollTask?.cancel(false)
         idleStop?.cancel(false)
         io.shutdown()
+        rest.reset()
         server.shutdown()
         releaseLocks()
         session.isActive = false
@@ -709,6 +761,10 @@ class CastService : Service() {
         super.onDestroy()
     }
 
+    @Synchronized
+    private fun holdLocks() { if (wakeLock == null) acquireLocks() }
+
+    @Synchronized
     @Suppress("DEPRECATION") // FULL_HIGH_PERF still keeps Wi-Fi awake for a foreground service.
     private fun acquireLocks() {
         if (wakeLock == null) {
@@ -725,6 +781,7 @@ class CastService : Service() {
         }
     }
 
+    @Synchronized
     private fun releaseLocks() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null

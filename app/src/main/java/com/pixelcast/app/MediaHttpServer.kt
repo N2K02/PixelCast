@@ -21,7 +21,7 @@ import kotlin.concurrent.thread
  * .srt subtitle file. Supports Range requests so the TV can seek, and sends the DLNA headers
  * Samsung expects.
  */
-class MediaHttpServer(context: Context) {
+class MediaHttpServer(context: Context, private val onTraffic: () -> Unit = {}) {
     private val resolver = context.applicationContext.contentResolver
 
     private class Served(
@@ -37,6 +37,7 @@ class MediaHttpServer(context: Context) {
     class Urls(val media: String, val subtitle: String?)
 
     @Volatile private var served: Served? = null
+    private var address = ""
     @Volatile private var server: ServerSocket? = null
 
     /** Starts serving [uri] (and [subtitle], if given) and returns the URLs the TV should load. */
@@ -51,11 +52,17 @@ class MediaHttpServer(context: Context) {
         val id = UUID.randomUUID()
         val path = "/media/$id.$ext"
         val subtitlePath = subtitle?.let { "/media/$id.srt" }
-        val base = "http://${localIpFacing(tvHost)}:${socket.localPort}"
+        address = localIpFacing(tvHost)
+        val base = "http://$address:${socket.localPort}"
         val subtitleUrl = subtitlePath?.let { base + it }
         served = Served(uri, mime, path, subtitle, subtitlePath, subtitleUrl)
         return Urls(base + path, subtitleUrl)
     }
+
+    /** The phone got another address since [serve], so the TV can't reach the file any more. */
+    @Synchronized
+    fun moved(tvHost: String): Boolean =
+        server != null && runCatching { localIpFacing(tvHost) }.getOrNull().let { it != null && it != address }
 
     @Synchronized
     fun shutdown() {
@@ -95,6 +102,7 @@ class MediaHttpServer(context: Context) {
                 val path = parts.getOrNull(1).orEmpty()
 
                 val current = served
+                if (current != null && (path == current.path || path == current.subtitlePath)) onTraffic()
                 when {
                     current == null || (method != "GET" && method != "HEAD") -> {
                         out.write(simple("404 Not Found"))
@@ -164,6 +172,7 @@ class MediaHttpServer(context: Context) {
                         if (n < 0) break
                         out.write(buf, 0, n)
                         remaining -= n
+                        onTraffic()
                     }
                 }
             }

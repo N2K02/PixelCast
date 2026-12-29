@@ -1,0 +1,77 @@
+package com.pixelcast.app
+
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Test
+
+class PausedRestTest {
+    private val minute = 60_000L
+
+    @Test fun aShortPauseChangesNothing() {
+        val rest = PausedRest()
+        assertFalse(rest.look(playing = true, now = 0))
+        for (second in 1..299 step 5) assertFalse(rest.look(playing = false, now = second * 1000L))
+        assertFalse(rest.resting)
+        assertFalse(rest.look(playing = true, now = 300_000))
+        // The next pause gets its own five minutes.
+        assertFalse(rest.look(playing = false, now = 301_000))
+        assertFalse(rest.look(playing = false, now = 301_000 + 5 * minute - 1))
+        assertTrue(rest.look(playing = false, now = 301_000 + 5 * minute))
+    }
+
+    @Test fun aLongPauseLetsGoOnceAfterFiveMinutes() {
+        val rest = PausedRest()
+        rest.look(playing = false, now = 1000)
+        assertTrue(rest.look(playing = false, now = 1000 + 5 * minute))
+        assertTrue(rest.resting)
+        assertFalse(rest.look(playing = false, now = 6 * 60 * minute))
+        assertTrue(rest.resting)
+        rest.look(playing = true, now = 6 * 60 * minute + 1)
+        assertFalse(rest.resting)
+    }
+
+    @Test fun theTvReadingTheFileWakesThePhoneForAMinute() {
+        val rest = PausedRest()
+        assertFalse("not while awake", rest.wakeForTv(0))
+        rest.look(playing = false, now = 0)
+        rest.look(playing = false, now = 5 * minute)
+        assertTrue(rest.wakeForTv(8 * minute))
+        assertFalse("only the first of many reads", rest.wakeForTv(8 * minute + 1))
+        // It only filled its buffer: back to rest.
+        assertFalse(rest.look(playing = false, now = 9 * minute - 1))
+        assertTrue(rest.look(playing = false, now = 9 * minute))
+        // It plays again: awake for good.
+        assertTrue(rest.wakeForTv(20 * minute))
+        assertFalse(rest.look(playing = true, now = 20 * minute + 1000))
+        assertFalse(rest.look(playing = false, now = 24 * minute))
+    }
+
+    @Test fun aStopOnTheTvRestsAtOnceAndANewCastStartsFresh() {
+        val rest = PausedRest()
+        rest.restNow()
+        assertTrue(rest.resting)
+        assertFalse(rest.look(playing = false, now = 1000))
+        rest.reset()
+        assertFalse(rest.resting)
+        assertFalse("nothing to wake once the cast is over", rest.wakeForTv(2000))
+        assertFalse(rest.look(playing = false, now = 10 * minute))
+    }
+
+    @Test fun playGoesOnFromTheRightPlace() {
+        assertEquals(1_200_000, PausedRest.placeToGoOn(ended = false, continueAt = 0, position = 1_200_000))
+        assertEquals(900_000, PausedRest.placeToGoOn(ended = true, continueAt = 900_000, position = 0))
+        assertEquals("watched to the end: from the start", 0, PausedRest.placeToGoOn(ended = true, continueAt = 0, position = 3_600_000))
+        assertEquals("not there yet when it was paused", 900_000, PausedRest.placeToGoOn(ended = false, continueAt = 900_000, position = 4_000))
+    }
+
+    @Test fun theServiceLetsGoAndTakesHoldAgain() {
+        val src = listOf(
+            File("src/main/java/com/pixelcast/app/CastService.kt"),
+            File("app/src/main/java/com/pixelcast/app/CastService.kt")
+        ).first { it.exists() }.readText()
+        assertTrue(src.substringAfter("private fun restIfPaused()").substringBefore("\n    }").contains("releaseLocks()"))
+        assertTrue(src.substringAfter("private fun tvReadsTheFile()").substringBefore("\n    }").contains("acquireLocks()"))
+        assertTrue(src.substringAfter("\"PLAYING\" -> {").substringBefore("\"PAUSED_PLAYBACK\"").contains("holdLocks()"))
+        assertTrue(src.substringAfter("private fun stopCasting()").substringBefore("releaseLocks()").contains("rest.reset()"))
+    }
+}

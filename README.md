@@ -51,6 +51,7 @@ Speech recognition by [Vosk](https://alphacephei.com/vosk/) and its small models
 | TV shows a "allow device?" prompt | Accept it once on the TV remote. |
 | TV says file not supported | Use MP4 (H.264 video + AAC audio) or MP3. MKV/HEVC/DTS depend on the TV model. |
 | Stops when screen turns off | Settings → Apps → PixelCast → Battery → **Unrestricted**. |
+| Paused for a long time | After 5 minutes the phone may sleep again; the cast stays. Press Play on the phone or the TV remote to go on from the same place. |
 | No volume slider in the app | The TV doesn't offer volume control over DLNA. Use the TV remote. |
 | Subtitles don't show | Turn subtitles on in the TV's player menu. Samsung TVs read them; other brands vary. Use a UTF-8 `.srt` file. |
 
