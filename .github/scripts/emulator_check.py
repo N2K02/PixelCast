@@ -267,9 +267,14 @@ def play_from_notification():
     """The way a person does it: wake the phone, open the notifications, press Play there."""
     shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; cmd statusbar expand-notifications", check=False)
     time.sleep(3)
+    screenshot("5b-paused-notification")
+    see("Paused on PretendTV")
     try:
+        for _ in range(3):  # its buttons show once it is unfolded
+            if "Play" in texts():
+                break
+            tap("Expand", last=True, timeout=5)
         print("  notifications:", texts())
-        screenshot("5b-paused-notification")
         tap("Play", timeout=10)
         wait_for("the TV was asked to play", lambda: tv.state == "PLAYING", 10)
     except CheckFailed as error:
@@ -368,7 +373,7 @@ def says_it_ended():
     """if Android ends the cast by itself, the phone says so, and nothing pretends to be playing"""
     cast("one.mp4")
     see("Playing on PretendTV")
-    shell(f"am stopservice -n {PACKAGE}/.CastService")
+    shell(f"am stopservice -n {PACKAGE}/.CastService", check=False)  # says 255 although it did
     see("Nothing chosen yet")
     wait_for("the Play button is gone", lambda: "Stop casting" not in texts(), 10)
     wait_for("the phone says the cast ended", lambda: "The cast to PretendTV has ended" in shell("dumpsys notification --noredact"), 10)

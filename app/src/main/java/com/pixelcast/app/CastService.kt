@@ -172,7 +172,7 @@ class CastService : Service() {
     private var polls = 0
 
     private var shownMeta: Triple<String, String, Long>? = null
-    private var shownNotification: Triple<Boolean, String, String>? = null
+    private var shownNotification: List<Any>? = null
 
     private val rest = PausedRest()
     private var foregroundType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
@@ -398,7 +398,7 @@ class CastService : Service() {
             playing = false
             markPosition(pos)
             rememberPosition()
-            update("Paused")
+            update(PausedRest.PAUSED)
         }
     }
 
@@ -603,7 +603,7 @@ class CastService : Service() {
                     if (newMessage == null) newMessage = "Playing on $tvName"
                 }
                 "PAUSED_PLAYBACK" -> {
-                    playing = false; newMessage = "Paused"
+                    playing = false; newMessage = PausedRest.PAUSED
                     if (pos != null) markPosition(pos)
                 }
                 "STOPPED", "NO_MEDIA_PRESENT" -> if (started && !ended) {
@@ -874,7 +874,7 @@ class CastService : Service() {
                 .build()
         )
 
-        val shown = Triple(playing, title, tvName)
+        val shown = listOf(playing, title, tvName, if (waiting) message else "")
         if (shown != shownNotification) {
             notificationManager.notify(NOTIFICATION_ID, buildNotification())
             shownNotification = shown
@@ -902,7 +902,29 @@ class CastService : Service() {
     private fun customAction(action: String, label: String, icon: Int) =
         PlaybackState.CustomAction.Builder(action, label, icon).build()
 
+    /** Resting, or not playing again yet since. */
+    private val waiting: Boolean
+        get() = transport != null && !playing &&
+            (rest.resting || foregroundType == ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+
+    /**
+     * Android takes the media controls of something paused away after 10 minutes, and with them the only sign of
+     * this cast outside the app. So a waiting cast shows an ordinary notification, which stays.
+     */
+    private fun waitingNotification(): Notification =
+        Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_cast)
+            .setContentTitle(title.ifEmpty { "PixelCast" })
+            .setContentText(PausedRest.waitingText(message, tvName))
+            .setContentIntent(openAppIntent())
+            .setOngoing(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(notificationAction(R.drawable.ic_play, "Play", ACTION_PLAY))
+            .addAction(notificationAction(R.drawable.ic_stop, "Stop", ACTION_STOP))
+            .build()
+
     private fun buildNotification(): Notification {
+        if (waiting) return waitingNotification()
         val playPause = if (playing) {
             notificationAction(R.drawable.ic_pause, "Pause", ACTION_PAUSE)
         } else {

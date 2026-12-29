@@ -64,6 +64,11 @@ class PausedRestTest {
         assertEquals("not there yet when it was paused", 900_000, PausedRest.placeToGoOn(ended = false, continueAt = 900_000, position = 4_000))
     }
 
+    @Test fun aWaitingCastSaysWhere() {
+        assertEquals("Paused on Living room", PausedRest.waitingText(PausedRest.PAUSED, "Living room"))
+        assertEquals("Stopped on the TV", PausedRest.waitingText("Stopped on the TV", "Living room"))
+    }
+
     @Test fun aCastEndedByAndroidSaysHowToGoOn() {
         assertEquals("Cast Film again to go on from 40:18.", PausedRest.endedText("Film", 2_418_000))
         assertEquals("Cast Clip again to go on.", PausedRest.endedText("Clip", 0))
