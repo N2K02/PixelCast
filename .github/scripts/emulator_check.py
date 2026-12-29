@@ -29,6 +29,7 @@ class Tv:
     state, position, duration, volume, muted = "NO_MEDIA_PRESENT", 0.0, HOUR, 20, 0
     uri, metadata, seeks, plays, refuse = "", "", [], 0, ""
     since = time.time()
+    forgot = False  # it let go of the file, and plays only once it gets it again
     log = []
 
     def now(self):
@@ -55,14 +56,14 @@ class Control(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
         action = self.headers["SOAPACTION"].strip('"').split("#")[1]
-        if action == tv.refuse:
+        if tv.refuse in (action, "everything") or (tv.forgot and action == "Play"):
             self.answer(500, "<errorCode>701</errorCode><errorDescription>Transition not available</errorDescription>")
             return
         tv.log.append((time.time(), action))
         value = lambda tag: unescape(re.search(f"<{tag}>(.*?)</{tag}>", body, re.S).group(1))
         out = ""
         if action == "SetAVTransportURI":
-            tv.uri, tv.metadata = value("CurrentURI"), value("CurrentURIMetaData")
+            tv.uri, tv.metadata, tv.forgot = value("CurrentURI"), value("CurrentURIMetaData"), False
             tv.set("STOPPED", 0)
         elif action == "Play":
             tv.plays += 1
@@ -246,6 +247,167 @@ def recovers():
     see("Playing on PretendTV", 30)
 
 
+def awake():
+    """Whether the cast keeps the phone from sleeping right now."""
+    return bool(re.search(r"PARTIAL_WAKE_LOCK\s+'PixelCast:cast'", shell("dumpsys power")))
+
+
+def expect(name, good):
+    if not good:
+        raise CheckFailed(name)
+    ok(name)
+
+
+def goes_on_at(place):
+    wait_for(f"the TV plays on at {clock(place)}", lambda: tv.state == "PLAYING" and any(abs(s - place) <= 15 for s in tv.seeks))
+    wait_for("the phone stays awake for it", awake, 10)
+
+
+def play_from_notification():
+    """The way a person does it: wake the phone, open the notifications, press Play there."""
+    shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; cmd statusbar expand-notifications", check=False)
+    time.sleep(3)
+    screenshot("5b-paused-notification")
+    see("Paused on PretendTV")
+    try:
+        for _ in range(3):  # its buttons show once it is unfolded
+            if "Play" in texts():
+                break
+            tap("Expand", last=True, timeout=5)
+        print("  notifications:", texts())
+        tap("Play", timeout=10)
+        wait_for("the TV was asked to play", lambda: tv.state == "PLAYING", 10)
+    except CheckFailed as error:
+        # System screens differ between Android versions. The same request, as the notification's button sends it.
+        print("  not pressed on the screen:", error)
+        shell(f"am startservice -n {PACKAGE}/.CastService -a com.pixelcast.PLAY")
+    finally:
+        shell("cmd statusbar collapse", check=False)
+
+
+def rests():
+    """a paused cast lets the phone sleep, and Play goes on from the same place"""
+    plays_from(2400)
+    expect("the phone stays awake while the TV plays", awake())
+    file = tv.uri
+
+    tap("Pause")
+    see("Paused")
+    tv.seeks.clear()
+    time.sleep(20)
+    expect("a short pause changes nothing", awake() and tv.uri == file)
+    tap("Play")
+    wait_for("the TV plays again", lambda: tv.state == "PLAYING")
+
+    time.sleep(5)
+    tap("Pause")
+    see("Paused")
+    began, place = time.time(), tv.now()
+    shell("input keyevent KEYCODE_SLEEP; dumpsys battery unplug")
+    try:
+        time.sleep(240)
+        expect("still awake after 4 minutes", awake())
+        wait_for("the phone may sleep", lambda: not awake(), 100, 2)
+        print(f"  let go after {time.time() - began:.0f} s")
+        fetch({"Range": "bytes=0-99999"})
+        wait_for("the TV reading the file wakes it", awake, 5, 0.5)
+        wait_for("it was only filling its buffer: asleep again", lambda: not awake(), 100, 2)
+        print(shell("dumpsys deviceidle force-idle", check=False).strip())
+        time.sleep(max(0, 660 - (time.time() - began)))
+        service_now = shell(f"dumpsys activity services {PACKAGE}")
+        print(shell(f"logcat -d -s ActivityManager | grep {PACKAGE} | tail -12", check=False).strip())
+        expect("Android has not ended the paused cast", "CastService" in service_now and "isForeground=true" in service_now)
+        looks = [at for at, action in tv.log if action == "GetPositionInfo" and at > time.time() - 120]
+        print(f"  paused for {time.time() - began:.0f} s, asked the TV {len(looks)} times in the last 2 minutes; service:",
+              re.findall(r"isForeground=.*", service_now))
+        expect("hardly asks the TV anything", len(looks) <= 6)
+        tv.seeks.clear()
+        play_from_notification()
+        wait_for("Play after 11 minutes", lambda: tv.state == "PLAYING", 30)
+        expect("same file, same place", tv.uri == file and abs(tv.now() - place) < 15)
+        wait_for("the phone stays awake for it", awake, 10)
+    finally:
+        shell("dumpsys deviceidle unforce; dumpsys battery reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", check=False)
+    time.sleep(3)
+    launch(PACKAGE, ".MainActivity")
+    see("Playing on PretendTV")
+
+    place = tv.now()
+    tv.set("STOPPED", 0)
+    see("Stopped on the TV")
+    wait_for("a stop on the TV lets the phone sleep", lambda: not awake(), 10)
+    tv.seeks.clear()
+    tv.set("PLAYING", 0)
+    fetch()
+    goes_on_at(place)  # started again with the TV remote
+
+    time.sleep(3)
+    place = tv.now()
+    reading = threading.Event()
+    def reads_on():
+        while not reading.is_set():
+            try:
+                fetch({"Range": "bytes=0-999"})
+            except (OSError, http.client.HTTPException):
+                pass
+            time.sleep(0.05)
+    reader = threading.Thread(target=reads_on, daemon=True)
+    reader.start()
+    try:
+        tv.set("STOPPED", 0)
+        see("Stopped on the TV")
+        time.sleep(2)
+        tv.seeks.clear()
+        expect("a TV that reads on while the phone lets go keeps it awake", all((awake(), time.sleep(0.3))[0] for _ in range(6)))
+        tv.set("PLAYING", 0)
+        goes_on_at(place)
+    finally:
+        reading.set()
+        reader.join(10)
+
+    time.sleep(3)
+    place = tv.now()
+    tv.set("NO_MEDIA_PRESENT", 0)
+    tv.forgot = True
+    see("Stopped on the TV")
+    tv.seeks.clear()
+    tap("Play")
+    wait_for("the TV got the file again", lambda: tv.uri != file)
+    goes_on_at(place)
+
+    time.sleep(3)
+    place = tv.now()
+    tv.set("STOPPED", 0)
+    see("Stopped on the TV")
+    tv.refuse = "everything"
+    tap("Play")
+    see("Couldn't play on PretendTV", 60)
+    wait_for("nothing kept awake for a TV that is off", lambda: not awake(), 10)
+    tv.refuse = ""
+    tv.seeks.clear()
+    tap("Play")
+    goes_on_at(place)
+
+    tap("Stop casting")
+    see("Nothing chosen yet")
+    wait_for("Stop lets go of everything", lambda: not awake() and "CastService" not in shell(f"dumpsys activity services {PACKAGE}"), 20)
+
+
+def says_it_ended():
+    """if Android ends the cast by itself, the phone says so, and nothing pretends to be playing"""
+    cast("one.mp4")
+    see("Playing on PretendTV")
+    shell(f"am stopservice -n {PACKAGE}/.CastService", check=False)  # says 255 although it did
+    see("Nothing chosen yet")
+    wait_for("the Play button is gone", lambda: "Stop casting" not in texts(), 10)
+    wait_for("the phone says the cast ended", lambda: "The cast to PretendTV has ended" in shell("dumpsys notification --noredact"), 10)
+    expect("as a message of its own", f"{PACKAGE}|2|" in shell("cmd notification list"))
+    expect("and may sleep", not awake())
+    cast("one.mp4")
+    see("Playing on PretendTV")
+    wait_for("a new cast takes the message away", lambda: f"{PACKAGE}|2|" not in shell("cmd notification list"), 10)
+
+
 def listens():
     """subtitles are written from a video's own sound, on the phone, and reach the TV"""
     service("STOP")
@@ -307,4 +469,4 @@ def looks():
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", 8200), Control)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    run(PACKAGE, [starts, casts, moves_on, resumes, recovers, listens, looks])
+    run(PACKAGE, [starts, casts, moves_on, resumes, recovers, rests, says_it_ended, listens, looks])

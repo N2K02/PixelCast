@@ -3,12 +3,14 @@ package com.pixelcast.app
 /**
  * Cast position stays accurate via elapsedRealtime interpolation.
  * Poll a playing TV every second for prompt state changes; paused or stopped
- * sessions only require a five-second remote-state/volume refresh.
+ * sessions only require a five-second remote-state/volume refresh. Once a paused cast
+ * lets the phone sleep, and nobody looks at the app, twice a minute is enough.
  */
 internal object CastPollingPolicy {
-    fun delaySeconds(active: Boolean, playing: Boolean): Long? = when {
+    fun delaySeconds(active: Boolean, playing: Boolean, resting: Boolean = false, watched: Boolean = false): Long? = when {
         !active -> null
         playing -> 1L
+        resting && !watched -> 30L
         else -> 5L
     }
 }

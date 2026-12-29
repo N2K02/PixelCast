@@ -12,6 +12,13 @@ class CastPollingPolicyTest {
         assertNull(CastPollingPolicy.delaySeconds(active = false, playing = true))
     }
 
+    @Test fun aLongPauseAsksTheTvTwiceAMinuteUnlessTheAppIsOpen() {
+        assertEquals(30L, CastPollingPolicy.delaySeconds(active = true, playing = false, resting = true))
+        assertEquals(5L, CastPollingPolicy.delaySeconds(active = true, playing = false, resting = true, watched = true))
+        assertEquals(1L, CastPollingPolicy.delaySeconds(active = true, playing = true, resting = true))
+        assertNull(CastPollingPolicy.delaySeconds(active = false, playing = false, resting = true))
+    }
+
     @Test fun aVideoThatEndsWhileTheTvIsAskedIsNotTakenForAStopAtTheBeginning() {
         var state = "PLAYING"
         var place: Pair<Long?, Long?> = 3_599_000L to 3_600_000L

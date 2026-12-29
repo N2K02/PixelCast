@@ -85,6 +85,7 @@ class CastService : Service() {
 
         private const val CHANNEL_ID = "cast"
         private const val NOTIFICATION_ID = 1
+        private const val ENDED_NOTIFICATION_ID = 2
         private const val SKIP_MS = 10_000L
         private const val VOLUME_STEP = 2
         private const val VOLUME_POLL_EVERY = 5 // playing polls; paused polls run every 5s
@@ -129,7 +130,7 @@ class CastService : Service() {
 
     private lateinit var session: MediaSession
     private lateinit var notificationManager: NotificationManager
-    private val server by lazy { MediaHttpServer(this) }
+    private val server by lazy { MediaHttpServer(this, ::tvReadsTheFile) }
 
     // Every DLNA call and every state change happens on this one thread, so no locking is needed.
     private val io = Executors.newSingleThreadScheduledExecutor()
@@ -171,8 +172,10 @@ class CastService : Service() {
     private var polls = 0
 
     private var shownMeta: Triple<String, String, Long>? = null
-    private var shownNotification: Triple<Boolean, String, String>? = null
+    private var shownNotification: List<Any>? = null
 
+    private val rest = PausedRest()
+    private var foregroundType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -208,6 +211,8 @@ class CastService : Service() {
                 } else {
                     startForeground(NOTIFICATION_ID, notification)
                 }
+                foregroundType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                notificationManager.cancel(ENDED_NOTIFICATION_ID)
                 val items = intent.queue()
                 val controlUrl = intent.getStringExtra(EXTRA_CONTROL_URL)
                 if (items.isEmpty() || controlUrl == null) {
@@ -292,11 +297,12 @@ class CastService : Service() {
         loadCurrent()
     }
 
-    /** Sends the queue's current file to the TV and starts it. */
-    private fun loadCurrent() {
+    /** Sends the queue's current file to the TV and starts it, at [from] or else where it was left before. */
+    private fun loadCurrent(from: Long? = null) {
         val t = transport ?: return
         val item = queue.current ?: return
         cancelIdleStop()
+        rest.reset()
         title = item.title
         playing = false
         started = false
@@ -306,7 +312,7 @@ class CastService : Service() {
         needsLoad = false
         durationMs = 0
         markPosition(0)
-        continueAt = memory.positionOf(item.uri)
+        continueAt = from ?: memory.positionOf(item.uri)
         continueAttempts = 0
         AppLog.add("CAST", "CAST_START_REQUESTED")
         update("Connecting to $tvName…")
@@ -348,12 +354,28 @@ class CastService : Service() {
     private fun play() {
         val t = transport ?: return
         if (needsLoad) {
-            loadCurrent()
+            loadCurrent(continueAt)
             return
         }
+        val rested = rest.resting
+        var lost = false
+        if (rested) {
+            // Much can have happened while the phone slept: the TV went off, stopped, or already plays on.
+            acquireLocks()
+            holdPollUntil = 0L
+            val before = failures
+            poll()
+            if (playing || needsLoad) {
+                pollSoon()
+                return
+            }
+            lost = failures > before || server.moved(t.host)
+        }
         val again = ended
+        val place = PausedRest.placeToGoOn(again, continueAt, currentPosition())
         if (again) acquireLocks()
-        if (command("play") { t.play() }) {
+        if (!lost && command("play") { t.play() }) {
+            rest.reset()
             cancelIdleStop()
             playing = true
             // After the video finished, Play starts it again from the beginning. The TV may still
@@ -361,8 +383,11 @@ class CastService : Service() {
             markPosition(if (again) 0 else positionMs)
             if (again) started = false
             ended = false
-            startPolling()
+            pollSoon()
             update("Playing on $tvName")
+        } else if (rested || again) {
+            // The TV let go of the file in the meantime: send it again and go on from the same place.
+            loadCurrent(place)
         }
     }
 
@@ -373,7 +398,7 @@ class CastService : Service() {
             playing = false
             markPosition(pos)
             rememberPosition()
-            update("Paused")
+            update(PausedRest.PAUSED)
         }
     }
 
@@ -569,13 +594,16 @@ class CastService : Service() {
             var newMessage: String? = null
             when (state) {
                 "PLAYING" -> {
+                    // Also started again with the TV remote, after a stop or a long pause.
+                    if (ended) cancelIdleStop()
+                    holdLocks()
                     playing = true; started = true; ended = false
                     if (pos != null) markPosition(pos)
                     newMessage = if (continueAt > 0) continueFromSavedPlace(t) else null
                     if (newMessage == null) newMessage = "Playing on $tvName"
                 }
                 "PAUSED_PLAYBACK" -> {
-                    playing = false; newMessage = "Paused"
+                    playing = false; newMessage = PausedRest.PAUSED
                     if (pos != null) markPosition(pos)
                 }
                 "STOPPED", "NO_MEDIA_PRESENT" -> if (started && !ended) {
@@ -595,7 +623,7 @@ class CastService : Service() {
                         newMessage = "Finished — press play to watch again"
                     }
                     ended = true
-                    releaseLocks()
+                    rest.restNow { releaseLocks() }
                     stopLater(STOP_AFTER_FINISH_MIN)
                 }
                 else -> if (pos != null && !ended) markPosition(pos)
@@ -616,15 +644,57 @@ class CastService : Service() {
         if (pollTask == null) scheduleNextPoll(1L)
     }
 
+    /** Doesn't wait for the next look, which can be half a minute away after a long pause. */
+    private fun pollSoon() {
+        pollTask?.cancel(false)
+        scheduleNextPoll(1L)
+    }
+
+    /** A paused cast doesn't keep the phone awake for hours; see [PausedRest]. */
+    private fun restIfPaused() {
+        if (transport == null) return
+        val rests = rest.look(playing, SystemClock.elapsedRealtime()) {
+            rememberPosition()
+            releaseLocks()
+        }
+        if (!rests) return
+        AppLog.add("CAST", "CAST_RESTING")
+        update(null)
+    }
+
+    /**
+     * Android takes a media service that has been paused for 10 minutes off the foreground and ends it soon
+     * after. A resting cast isn't playing media, it keeps a connection to the TV, so it says exactly that.
+     */
+    private fun showWhatWeDo() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || transport == null) return
+        val type = when {
+            playing -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            rest.resting -> ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            else -> foregroundType
+        }
+        if (type == foregroundType) return
+        runCatching { startForeground(NOTIFICATION_ID, buildNotification(), type) }
+            .onSuccess { foregroundType = type }
+            .onFailure { Log.w(TAG, "foreground type", it) }
+    }
+
+    /** On a thread of the file server: the TV plays on (or fills its buffer), so the phone has to stay awake. */
+    private fun tvReadsTheFile() {
+        if (!rest.wakeForTv(SystemClock.elapsedRealtime()) { acquireLocks() }) return
+        runCatching { io.execute { if (transport != null) pollSoon() } }
+    }
+
     /** One scheduled task at a time; paused/finished TV sessions do not need 1Hz UPnP traffic. */
     private fun scheduleNextPoll(delaySeconds: Long) {
         pollTask = runCatching {
             io.schedule({
                 try {
                     poll()
+                    restIfPaused()
                 } finally {
                     val next = CastPollingPolicy.delaySeconds(
-                        active = transport != null, playing = playing)
+                        active = transport != null, playing = playing, resting = rest.resting, watched = listener != null)
                     if (next != null && !io.isShutdown) scheduleNextPoll(next)
                     else pollTask = null
                 }
@@ -684,6 +754,7 @@ class CastService : Service() {
             volume = -1
             useLocalVolume()
             playing = false
+            rest.reset()
             server.shutdown()
             releaseLocks()
             publish(Status())
@@ -702,13 +773,37 @@ class CastService : Service() {
         pollTask?.cancel(false)
         idleStop?.cancel(false)
         io.shutdown()
+        rest.reset()
         server.shutdown()
         releaseLocks()
         session.isActive = false
         session.release()
+        if (transport != null) sayItEnded()
         super.onDestroy()
     }
 
+    /** Android ended the cast, not the user: no dead Play button in the app, and a word on how to go on. */
+    private fun sayItEnded() {
+        AppLog.add("CAST", "CAST_ENDED_BY_SYSTEM")
+        val text = PausedRest.endedText(title, queue.current?.let { memory.positionOf(it.uri) } ?: 0L)
+        transport = null
+        publish(Status())
+        notificationManager.notify(
+            ENDED_NOTIFICATION_ID,
+            Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_cast)
+                .setContentTitle("The cast to $tvName has ended")
+                .setContentText(text)
+                .setContentIntent(openAppIntent())
+                .setAutoCancel(true)
+                .build()
+        )
+    }
+
+    @Synchronized
+    private fun holdLocks() { if (wakeLock == null) acquireLocks() }
+
+    @Synchronized
     @Suppress("DEPRECATION") // FULL_HIGH_PERF still keeps Wi-Fi awake for a foreground service.
     private fun acquireLocks() {
         if (wakeLock == null) {
@@ -725,6 +820,7 @@ class CastService : Service() {
         }
     }
 
+    @Synchronized
     private fun releaseLocks() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
@@ -776,11 +872,12 @@ class CastService : Service() {
                 .build()
         )
 
-        val shown = Triple(playing, title, tvName)
+        val shown = listOf(playing, title, tvName, if (waiting) message else "")
         if (shown != shownNotification) {
             notificationManager.notify(NOTIFICATION_ID, buildNotification())
             shownNotification = shown
         }
+        showWhatWeDo()
 
         publish(
             Status(
@@ -803,7 +900,29 @@ class CastService : Service() {
     private fun customAction(action: String, label: String, icon: Int) =
         PlaybackState.CustomAction.Builder(action, label, icon).build()
 
+    /** Resting, or not playing again yet since. */
+    private val waiting: Boolean
+        get() = transport != null && !playing &&
+            (rest.resting || foregroundType == ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+
+    /**
+     * Android takes the media controls of something paused away after 10 minutes, and with them the only sign of
+     * this cast outside the app. So a waiting cast shows an ordinary notification, which stays.
+     */
+    private fun waitingNotification(): Notification =
+        Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_cast)
+            .setContentTitle(title.ifEmpty { "PixelCast" })
+            .setContentText(PausedRest.waitingText(message, tvName))
+            .setContentIntent(openAppIntent())
+            .setOngoing(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(notificationAction(R.drawable.ic_play, "Play", ACTION_PLAY))
+            .addAction(notificationAction(R.drawable.ic_stop, "Stop", ACTION_STOP))
+            .build()
+
     private fun buildNotification(): Notification {
+        if (waiting) return waitingNotification()
         val playPause = if (playing) {
             notificationAction(R.drawable.ic_pause, "Pause", ACTION_PAUSE)
         } else {
