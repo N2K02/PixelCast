@@ -623,8 +623,7 @@ class CastService : Service() {
                         newMessage = "Finished — press play to watch again"
                     }
                     ended = true
-                    releaseLocks()
-                    rest.restNow()
+                    rest.restNow { releaseLocks() }
                     stopLater(STOP_AFTER_FINISH_MIN)
                 }
                 else -> if (pos != null && !ended) markPosition(pos)
@@ -653,10 +652,13 @@ class CastService : Service() {
 
     /** A paused cast doesn't keep the phone awake for hours; see [PausedRest]. */
     private fun restIfPaused() {
-        if (transport == null || !rest.look(playing, SystemClock.elapsedRealtime())) return
-        rememberPosition()
+        if (transport == null) return
+        val rests = rest.look(playing, SystemClock.elapsedRealtime()) {
+            rememberPosition()
+            releaseLocks()
+        }
+        if (!rests) return
         AppLog.add("CAST", "CAST_RESTING")
-        releaseLocks()
         update(null)
     }
 
@@ -679,11 +681,7 @@ class CastService : Service() {
 
     /** On a thread of the file server: the TV plays on (or fills its buffer), so the phone has to stay awake. */
     private fun tvReadsTheFile() {
-        if (!rest.resting) return
-        synchronized(rest) {
-            if (!rest.wakeForTv(SystemClock.elapsedRealtime())) return
-            acquireLocks()
-        }
+        if (!rest.wakeForTv(SystemClock.elapsedRealtime()) { acquireLocks() }) return
         runCatching { io.execute { if (transport != null) pollSoon() } }
     }
 

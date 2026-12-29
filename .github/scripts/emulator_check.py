@@ -343,6 +343,30 @@ def rests():
 
     time.sleep(3)
     place = tv.now()
+    reading = threading.Event()
+    def reads_on():
+        while not reading.is_set():
+            try:
+                fetch({"Range": "bytes=0-999"})
+            except (OSError, http.client.HTTPException):
+                pass
+            time.sleep(0.05)
+    reader = threading.Thread(target=reads_on, daemon=True)
+    reader.start()
+    try:
+        tv.set("STOPPED", 0)
+        see("Stopped on the TV")
+        time.sleep(2)
+        tv.seeks.clear()
+        expect("a TV that reads on while the phone lets go keeps it awake", all((awake(), time.sleep(0.3))[0] for _ in range(6)))
+        tv.set("PLAYING", 0)
+        goes_on_at(place)
+    finally:
+        reading.set()
+        reader.join(10)
+
+    time.sleep(3)
+    place = tv.now()
     tv.set("NO_MEDIA_PRESENT", 0)
     tv.forgot = True
     see("Stopped on the TV")
