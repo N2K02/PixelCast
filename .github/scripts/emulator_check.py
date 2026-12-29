@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zipfile
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -117,8 +118,20 @@ def fetch(headers=None):
     return r.status, dict(r.getheaders()), r.read()
 
 
+def small_download():
+    """An update is a small download: the speech library travels compressed."""
+    size = os.path.getsize(sys.argv[1]) / 1e6
+    with zipfile.ZipFile(sys.argv[1]) as apk:
+        loose = [i.filename for i in apk.infolist()
+                 if i.filename.startswith("lib/") and i.file_size > 100_000 and i.compress_type == zipfile.ZIP_STORED]
+    if loose or size > 15:
+        raise CheckFailed(f"the update is {size:.1f} MB; not compressed: {loose}")
+    ok(f"the update is {size:.1f} MB")
+
+
 def starts():
     """release build starts, asks for what it needs, and Back stays inside the app"""
+    small_download()
     install(sys.argv[1], PACKAGE)
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(4)
