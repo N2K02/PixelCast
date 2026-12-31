@@ -102,3 +102,23 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedUpdaterVersion)
 }
+
+// Check the *resolved* Material 3 implementation, not just the requested dependency.
+val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3RuntimeAbi") {
+    group = "verification"
+    description = "Reject Material 3 version mismatches on both compile and runtime classpaths"
+    doLast {
+        val expected = "1.6.0-alpha03"
+        listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { name ->
+            val modules = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }
+                .filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
+            check(modules.isNotEmpty() && modules.all { it.version == expected }) {
+                "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
+            }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyComposeMaterial3RuntimeAbi)
+}

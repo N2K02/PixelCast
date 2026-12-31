@@ -5,6 +5,7 @@ The TV below answers the same UPnP calls as a real one, so this covers what unit
 start-up of the shrunk build, permissions, casting, queue, resume, and recovery.
 """
 import http.client
+from reliability import assert_quit, capture_layout, cold_start_baseline, record
 import os
 import re
 import subprocess
@@ -17,7 +18,7 @@ import zipfile
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from emulator import (CheckFailed, adb, alive, back, become_root, install, launch, ok, run, screenshot, sdk, see,
+from emulator import (CheckFailed, OUT, adb, alive, back, become_root, install, launch, ok, run, screenshot, sdk, see,
                       shell, tap, texts, wait_for)
 
 PACKAGE = "com.pixelcast.app"
@@ -143,6 +144,7 @@ def starts():
         shell(f"pm grant {PACKAGE} android.permission.{permission}", check=False)
     if sdk() >= 37 and "ACCESS_LOCAL_NETWORK: granted=true" not in shell(f"dumpsys package {PACKAGE}"):
         raise CheckFailed("local network permission is not requested by the app")
+    cold_start_baseline(shell, PACKAGE, OUT)
     launch(PACKAGE, ".MainActivity")
     see("Nothing chosen yet")
     see("No TVs found", 60)
@@ -150,6 +152,19 @@ def starts():
     tap("Settings", last=True)
     see("Continue where you left off")
     screenshot("3-settings")
+    shell("cmd uimode night yes; settings put system font_scale 1.3")
+    try:
+        time.sleep(4)
+        see("Continue where you left off")
+        capture_layout(adb, shell, PACKAGE, OUT, "3-dark-large-settings", ["Home", "Settings", "Quit"], ("Settings", "PixelCast"))
+        tap("Home", last=True)
+        see("Nothing chosen yet")
+        capture_layout(adb, shell, PACKAGE, OUT, "3-dark-large-home", ["Home", "Settings", "Quit"], ("Home", "PixelCast"))
+        tap("Settings", last=True)
+        see("Continue where you left off")
+    finally:
+        shell("settings put system font_scale 1.0; cmd uimode night no")
+        time.sleep(4)
     tap("About & updates")
     time.sleep(3)
     screenshot("4-updates")
@@ -321,11 +336,16 @@ def rests():
         print(f"  paused for {time.time() - began:.0f} s, asked the TV {len(looks)} times in the last 2 minutes; service:",
               re.findall(r"isForeground=.*", service_now))
         expect("hardly asks the TV anything", len(looks) <= 6)
+        record(OUT, "paused-cast-baseline", {"paused_s": time.time() - began,
+               "position_queries_last_120_s": len(looks), "wakelock_held_at_rest": awake(),
+               "note": "Emulator service and network wake proxy, not battery drain"})
         tv.seeks.clear()
         play_from_notification()
         wait_for("Play after 11 minutes", lambda: tv.state == "PLAYING", 30)
         expect("same file, same place", tv.uri == file and abs(tv.now() - place) < 15)
         wait_for("the phone stays awake for it", awake, 10)
+        record(OUT, "cast-resume-baseline", {"resume_position_error_s": abs(tv.now() - place),
+               "same_file": tv.uri == file, "tv_playing": tv.state == "PLAYING"})
     finally:
         shell("dumpsys deviceidle unforce; dumpsys battery reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", check=False)
     time.sleep(3)
@@ -466,7 +486,17 @@ def looks():
     time.sleep(2)
 
 
+def quits():
+    """Quit during a synthetic cast stops the TV, foreground service and wakelock."""
+    cast("one.mp4")
+    see("Playing on PretendTV")
+    wait_for("cast is actively holding its lock", awake)
+    tap("Quit", last=True)
+    assert_quit(shell, PACKAGE, ("CastService", "SubtitleService"),
+                extra=lambda: not awake() and tv.state == "STOPPED")
+
+
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", 8200), Control)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    run(PACKAGE, [starts, casts, moves_on, resumes, recovers, rests, says_it_ended, listens, looks])
+    run(PACKAGE, [starts, casts, moves_on, resumes, recovers, rests, says_it_ended, listens, looks], final_check=quits)
