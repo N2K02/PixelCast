@@ -22,6 +22,11 @@ class SpokenSubtitlesTest {
     private fun said(text: String, from: Long, each: Long = 300, confidence: Float = 1f) =
         text.split(" ").mapIndexed { i, w -> SpokenWord(from + i * each, from + i * each + each - 50, w, confidence) }
 
+    @Test fun malformedRecognizedTimesDoNotCreateCues() {
+        val result = """{"result":[{"word":"valid","start":1,"end":1.2,"conf":0.8},{"word":"bad","start":"NaN","end":2},{"word":"infinite","start":1,"end":"Infinity"},{"word":"huge","start":1,"end":1e100},{"word":"confidence","start":1,"end":2,"conf":"NaN"}]}"""
+        assertEquals(listOf("valid"), SpokenSubtitles.words(result).map { it.text })
+    }
+
     @Test fun recognizerAnswersAreRead() {
         val words = SpokenSubtitles.words(
             """{"result":[{"conf":0.9,"start":1.02,"end":1.5,"word":"hello"},{"conf":1,"start":1.5,"end":1.8,"word":"[unk]"},{"word":"broken"}],"text":"hello"}""")

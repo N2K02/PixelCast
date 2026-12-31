@@ -225,9 +225,32 @@ val unpackArneLanHost = tasks.register("unpackArneLanHost") {
         }
     }
 }
+// Optional speech front-end uses the same three ABIs as the existing decoder.
+val speechRustRoot = rootProject.file("rust/speech-pcm")
+val speechRustOutput = layout.buildDirectory.dir("generated/rust/speech-pcm/jniLibs")
+val buildRustSpeech = tasks.register<Exec>("buildRustSpeech") {
+    inputs.files(fileTree(speechRustRoot) {
+        include("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src/**", "build-android.py")
+    })
+    outputs.dir(speechRustOutput)
+    commandLine("python3", speechRustRoot.resolve("build-android.py"), speechRustOutput.get().asFile)
+}
+android.sourceSets.getByName("main").jniLibs.srcDir(speechRustOutput.get().asFile)
+tasks.matching {
+    it.name == "preBuild" || it.name.endsWith("JniLibFolders") || it.name.endsWith("NativeLibs")
+}.configureEach { dependsOn(buildRustSpeech) }
+
+val speechHostOutput = layout.buildDirectory.dir("generated/rust/speech-pcm/host")
+val buildRustSpeechHost = tasks.register<Exec>("buildRustSpeechHost") {
+    inputs.files(fileTree(speechRustRoot) { include("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src/**") })
+    outputs.dir(speechHostOutput)
+    workingDir(speechRustRoot)
+    commandLine("cargo", "build", "--locked", "--release", "--target-dir", speechHostOutput.get().asFile)
+}
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     dependsOn(unpackArneLanHost)
-    systemProperty("java.library.path", arneLanHostDir.get().asFile.absolutePath)
+    dependsOn(buildRustSpeechHost)
+    systemProperty("java.library.path", arneLanHostDir.get().asFile.absolutePath + File.pathSeparator + speechHostOutput.get().asFile.resolve("release").absolutePath)
     jvmArgs("-Xcheck:jni")
     testLogging.showStandardStreams = true
 }

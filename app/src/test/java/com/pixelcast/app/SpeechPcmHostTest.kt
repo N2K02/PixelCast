@@ -1,0 +1,128 @@
+package com.pixelcast.app
+import org.junit.Assert.*
+import org.junit.Test
+import kotlin.random.Random
+import kotlin.math.roundToInt
+
+class SpeechPcmHostTest {
+    @Test fun exactIntegerRatiosAcrossChunkBoundaries() {
+        val random = Random(13514)
+        val expectedNative = System.getProperty("speech.native", "true").toBoolean()
+        for (ratio in 1..6) for (channels in 1..8) {
+            val old = OriginalSpeechAudio(16000 * ratio, channels)
+            val candidate = SpeechAudio(16000 * ratio, channels)
+            val managed = SpeechAudio(16000 * ratio, channels, nativeEnabled = false)
+            repeat(120) {
+                val count = random.nextInt(0, 257) * channels
+                val input = ShortArray(count + channels) { random.nextInt(-32768, 32768).toShort() }
+                val expected = old.convert(input, count)
+                assertArrayEquals("ratio=$ratio channels=$channels chunk=$it", expected, candidate.convert(input, count))
+                assertArrayEquals("forced managed fallback", expected, managed.convert(input, count))
+            }
+            assertEquals(expectedNative, candidate.usedNative)
+            assertFalse(managed.usedNative)
+        }
+    }
+
+    @Test fun unsupportedUsesIdenticalManagedPath() {
+        val input = ShortArray(4096) { (it * 771).toShort() }
+        for ((rate,channels) in listOf(8000 to 1, 44100 to 2, 48000 to 9, 112000 to 2)) {
+            val old = OriginalSpeechAudio(rate, channels)
+            val candidate = SpeechAudio(rate, channels)
+            repeat(10) { assertArrayEquals(old.convert(input), candidate.convert(input)) }
+            assertFalse(candidate.usedNative)
+        }
+    }
+
+    @Test fun cancellationDuringGapAndOverflowFailCleanly() {
+        val clock = SpeechClock()
+        var calls = 0
+        var buffer: ShortArray? = null
+        assertThrows(InterruptedException::class.java) {
+            clock.feedSilenceBefore(60_000, { calls >= 3 }) { silence, count ->
+                if (buffer == null) buffer = silence else assertSame(buffer, silence)
+                assertEquals(16000, count)
+                assertTrue(silence.all { it == 0.toShort() })
+                clock.add(count)
+                calls++
+            }
+        }
+        assertEquals(3, calls)
+        assertEquals(16000, clock.silenceBefore(4000))
+        assertThrows(ArithmeticException::class.java) { clock.silenceBefore(Long.MAX_VALUE) }
+        assertThrows(IllegalArgumentException::class.java) { clock.silenceBefore(3_000_000_000L) }
+    }
+
+    @Test fun rawJniRejectsWrongShapesAndAliasing() {
+        if (!System.getProperty("speech.native", "true").toBoolean()) return
+        val method = SpeechPcm::class.java.getDeclaredMethod("convertNative", ShortArray::class.java,
+            Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+            FloatArray::class.java, ShortArray::class.java, FloatArray::class.java).apply { isAccessible = true }
+        fun call(input: ShortArray?, count: Int, ch: Int, ratio: Int, carry: FloatArray, out: ShortArray, next: FloatArray) =
+            method.invoke(null, input, count, ch, ratio, carry, out, next) as Boolean
+        val input = shortArrayOf(1,2,3,4)
+        val out = shortArrayOf(77)
+        val next = floatArrayOf(88f,99f)
+        assertFalse(call(null,4,1,2,floatArrayOf(),out,next))
+        assertFalse(call(input,5,1,2,floatArrayOf(),out,next))
+        assertFalse(call(ShortArray(262145),4,1,2,floatArrayOf(),out,next))
+        assertFalse(call(input,4,0,2,floatArrayOf(),out,next))
+        assertFalse(call(input,4,1,7,floatArrayOf(),out,next))
+        assertFalse(call(input,4,1,2,floatArrayOf(),input,next))
+        assertFalse(call(input,3,1,2,floatArrayOf(Float.NaN),out,next))
+        assertArrayEquals(shortArrayOf(77),out)
+        assertArrayEquals(floatArrayOf(88f,99f),next,0f)
+        assertTrue(call(input,4,1,2,floatArrayOf(),out,next))
+        assertArrayEquals(shortArrayOf(2),out)
+        assertArrayEquals(floatArrayOf(3f,4f),next,0f)
+    }
+}
+
+/** Exact previous implementation for differential parity across decoder chunks. */
+private class OriginalSpeechAudio(sourceRate: Int, private val channels: Int) {
+    init { require(sourceRate > 0 && channels > 0) }
+    private val step = sourceRate.toDouble() / RATE
+    /** Source frames not used up yet, and where in them the next output sample starts. */
+    private var waiting = FloatArray(0)
+    private var position = 0.0
+
+    /** [samples] holds whole frames, the channels interleaved. */
+    fun convert(samples: ShortArray, count: Int = samples.size): ShortArray {
+        val frames = count / channels
+        val source = waiting.copyOf(waiting.size + frames)
+        for (f in 0 until frames) {
+            var sum = 0f
+            for (c in 0 until channels) sum += samples[f * channels + c]
+            source[waiting.size + f] = sum / channels
+        }
+        val out = ShortArray((source.size / step).toInt() + 1)
+        var n = 0
+        // Each output sample is the average of the source it covers: skipping some would add noise.
+        while (position + maxOf(step, 1.0) + 1 <= source.size) {
+            out[n++] = average(source, position, position + step).roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            position += step
+        }
+        val used = position.toInt().coerceAtMost(source.size)
+        waiting = source.copyOfRange(used, source.size)
+        position -= used
+        return out.copyOf(n)
+    }
+
+    private fun average(source: FloatArray, from: Double, to: Double): Double {
+        if (step < 1.0) { // Fewer source samples than needed: draw a line between them.
+            val i = from.toInt()
+            return source[i] + (source[i + 1] - source[i]) * (from - i)
+        }
+        var sum = 0.0
+        var i = from.toInt()
+        while (i < to) {
+            sum += source[i] * (minOf(to, i + 1.0) - maxOf(from, i.toDouble()))
+            i++
+        }
+        return sum / (to - from)
+    }
+
+    companion object { const val RATE = 16_000 }
+}
+

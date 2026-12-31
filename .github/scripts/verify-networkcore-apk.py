@@ -5,7 +5,7 @@ import sys
 import zipfile
 
 ABIS = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86_64": (2, 62)}
-LIBS = ("libn2k02_network_jni.so", "libn2k02_networkcore_lan.so")
+LIBS = ("libn2k02_network_jni.so", "libn2k02_networkcore_lan.so", "libn2k02_speech_pcm.so")
 
 
 def verify_elf(data, abi):
@@ -50,7 +50,7 @@ def verify_apk(path):
         for abi in ABIS:
             for lib in LIBS:
                 verify_elf(apk.read(f"lib/{abi}/{lib}"), abi)
-    print("ARNE JNI: exact existing three ABIs for regular Core and optional LAN; all ELFs 16 KB aligned")
+    print("ARNE JNI: exact existing three ABIs for regular Core, optional LAN and speech PCM; all ELFs 16 KB aligned")
 
 
 if __name__ == "__main__":

@@ -92,6 +92,8 @@ class RustRangeBenchmarkTest(unittest.TestCase):
             return ""
         def adb(*args, **kwargs):
             events.append(("adb", args))
+            if args[:2] == ("logcat", "-d") and "SpeechPcm:I" in args:
+                return "actual Rust integer PCM resampler used"
             return ""
         def label(actual_shell, package, paths):
             self.assertIs(actual_shell, shell)

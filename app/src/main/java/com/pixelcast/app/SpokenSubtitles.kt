@@ -26,8 +26,11 @@ internal object SpokenSubtitles {
             val text = word.optString("word").trim()
             val start = word.optDouble("start", -1.0)
             val end = word.optDouble("end", -1.0)
-            if (text.isEmpty() || text.startsWith("[") || text.startsWith("<") || start < 0 || end < start) null
-            else SpokenWord((start * 1000).toLong(), (end * 1000).toLong(), text, word.optDouble("conf", 1.0).toFloat())
+            val confidence = if (word.has("conf")) word.optDouble("conf", Double.NaN) else 1.0
+            if (text.isEmpty() || text.startsWith("[") || text.startsWith("<") ||
+                !start.isFinite() || !end.isFinite() || start < 0 || end < start ||
+                end > (Long.MAX_VALUE / 2000).toDouble() || !confidence.isFinite() || confidence !in 0.0..1.0) null
+            else SpokenWord((start * 1000).toLong(), (end * 1000).toLong(), text, confidence.toFloat())
         }
     }
 
@@ -71,15 +74,28 @@ internal object SpokenSubtitles {
 }
 
 /** Any film sound becomes what the recognizer listens to: one channel, 16,000 samples a second. */
-internal class SpeechAudio(sourceRate: Int, private val channels: Int) {
+internal class SpeechAudio(sourceRate: Int, private val channels: Int, private val nativeEnabled: Boolean = true) {
     init { require(sourceRate > 0 && channels > 0) }
     private val step = sourceRate.toDouble() / RATE
     /** Source frames not used up yet, and where in them the next output sample starts. */
     private var waiting = FloatArray(0)
     private var position = 0.0
+    private val integerRatio = (sourceRate / RATE).takeIf {
+        sourceRate % RATE == 0 && it in 1..6 && channels <= 8
+    }
+    var usedNative: Boolean = false
+        private set
 
     /** [samples] holds whole frames, the channels interleaved. */
     fun convert(samples: ShortArray, count: Int = samples.size): ShortArray {
+        // Native is stateless; keep the old carry until a successful checked result.
+        if (nativeEnabled && integerRatio != null && position == 0.0) {
+            SpeechPcm.convert(samples, count, channels, integerRatio, waiting)?.let { result ->
+                waiting = result.carry
+                usedNative = true
+                return result.output
+            }
+        }
         val frames = count / channels
         val source = waiting.copyOf(waiting.size + frames)
         for (f in 0 until frames) {
@@ -121,12 +137,32 @@ internal class SpeechAudio(sourceRate: Int, private val channels: Int) {
 /** Keeps the recognizer's clock on the film's clock when the sound starts late or has holes. */
 internal class SpeechClock {
     private var fed = 0L
+    // Allocated only if the timeline contains a real gap, then reused.
+    private val silence by lazy(LazyThreadSafetyMode.NONE) { ShortArray(SpeechAudio.RATE) }
 
     /** @return how many silent samples belong before sound that starts at [startMs]. */
     fun silenceBefore(startMs: Long): Int {
-        val missing = startMs * SpeechAudio.RATE / 1_000 - fed
-        return if (missing > SpeechAudio.RATE / 20) missing.coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else 0
+        val target = Math.multiplyExact(startMs.coerceAtLeast(0), SpeechAudio.RATE / 1000L)
+        val missing = target - fed
+        if (missing <= SpeechAudio.RATE / 20) return 0
+        require(missing <= Int.MAX_VALUE) { "Unsupported audio timeline discontinuity" }
+        return missing.toInt()
     }
 
-    fun add(samples: Int) { fed += samples }
+    /** Preserve the recognizer clock, but let Quit interrupt even a long timestamp gap. */
+    fun feedSilenceBefore(startMs: Long, cancelled: () -> Boolean, feed: (ShortArray, Int) -> Unit) {
+        var remaining = silenceBefore(startMs)
+        while (remaining > 0) {
+            if (cancelled()) throw InterruptedException()
+            val count = minOf(remaining, SpeechAudio.RATE)
+            feed(silence, count)
+            remaining -= count
+        }
+        if (cancelled()) throw InterruptedException()
+    }
+
+    fun add(samples: Int) {
+        require(samples >= 0)
+        fed = Math.addExact(fed, samples.toLong())
+    }
 }

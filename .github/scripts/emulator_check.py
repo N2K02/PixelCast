@@ -169,6 +169,12 @@ def starts():
         time.sleep(4)
     tap("About & updates")
     time.sleep(3)
+    shell("input swipe 540 500 540 1700 300")
+    see("Installed", 30)
+    see("1.0 (build 10)", 30)
+    if "Experimental updates" not in texts():
+        shell("input swipe 540 1700 540 700 300")
+    see("Experimental updates", 30)
     screenshot("4-updates")
     back()
     see("Continue where you left off")
@@ -491,6 +497,9 @@ def listens():
     tap("Download and make")
     screenshot("10-making")
     see("Subtitles made on this phone", 300)
+    if "actual Rust integer PCM resampler used" not in adb("logcat", "-d", "-s", "SpeechPcm:I", "*:S"):
+        raise CheckFailed("release subtitle recognition did not execute Rust PCM conversion")
+    ok("actual Rust PCM conversion while recognizing speech verified")
     screenshot("11-made")
     srt = shell(f"cat {FILES}/subtitles/*.srt")
     print(srt)

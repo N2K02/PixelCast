@@ -25,6 +25,7 @@ def apk_sizes(path):
         native = [i for i in entries if i.filename.startswith("lib/") and i.filename.endswith(".so")]
         legacy = [i for i in native if i.filename.endswith("/libn2k02_http_range.so")]
         shared = [i for i in native if i.filename.endswith("/libn2k02_networkcore_lan.so")]
+        speech = [i for i in native if i.filename.endswith("/libn2k02_speech_pcm.so")]
         rust = legacy + shared
         return {
             "apk_bytes": Path(path).stat().st_size,
@@ -33,6 +34,8 @@ def apk_sizes(path):
             "rust_uncompressed_bytes": sum(i.file_size for i in rust),
             "rust_abis": sorted(i.filename.split("/")[1] for i in rust),
             "shared_lan_abis": sorted(i.filename.split("/")[1] for i in shared),
+            "speech_pcm_compressed_bytes": sum(i.compress_size for i in speech),
+            "speech_pcm_abis": sorted(i.filename.split("/")[1] for i in speech),
             "legacy_range_files": len(legacy),
             # The emulator candidate is re-signed by a disposable key, so report payload separately.
             "zip_payload_compressed_bytes": sum(i.compress_size for i in entries

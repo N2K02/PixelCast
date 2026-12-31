@@ -46,6 +46,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-speech-rust
 
       - name: Configure APK build channel
         run: |

@@ -1,0 +1,14 @@
+name: Set up pinned speech Rust and Android NDK
+description: Install Rust/NDK and run locked speech PCM unit tests.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install 1.101.0 --profile minimal
+        rustup target add --toolchain 1.101.0 aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+        SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+        yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+        "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358"
+        (cd rust/speech-pcm && cargo test --locked)

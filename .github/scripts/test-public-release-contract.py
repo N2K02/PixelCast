@@ -76,6 +76,25 @@ class PublicReleaseContract(unittest.TestCase):
                 result = subprocess.run(["python3", "-c", code], cwd=tmp, capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
 
+    def test_speech_rust_native_build_and_real_recognition_gate(self):
+        build = (ROOT / 'app/build.gradle.kts').read_text()
+        self.assertIn('dependsOn(buildRustSpeech)', build)
+        self.assertIn('dependsOn(unpackArneLanHost)', build)
+        self.assertIn('dependsOn(buildRustSpeechHost)', build)
+        self.assertIn('speechHostOutput.get().asFile.resolve("release").absolutePath', build)
+        self.assertIn('libn2k02_speech_pcm.so', (ROOT / '.github/scripts/verify-networkcore-apk.py').read_text())
+        self.assertIn('actual Rust integer PCM resampler used', (ROOT / '.github/scripts/emulator_check.py').read_text())
+        self.assertIn('1.101.0', (ROOT / 'rust/speech-pcm/rust-toolchain.toml').read_text())
+        self.assertTrue((ROOT / 'rust/speech-pcm/Cargo.lock').is_file())
+        self.assertIn('./.github/actions/setup-speech-rust', (ROOT / '.github/workflows/build.yml').read_text())
+        self.assertIn('./.github/actions/setup-speech-rust', (ROOT / '.github/workflows/emulator-check.yml').read_text())
+
+    def test_real_updater_screen_and_settings_return_gate(self):
+        smoke = (ROOT / '.github/scripts/emulator_check.py').read_text()
+        for required in ('see("Installed", 30)', 'see("1.0 (build 10)", 30)',
+                         'see("Experimental updates", 30)', 'see("Continue where you left off")'):
+            self.assertIn(required, smoke)
+
     def test_stable_has_one_automatic_trigger(self):
         build = (ROOT / '.github/workflows/build.yml').read_text()
         events = re.search(r'(?m)^on:\n((?:[ \t].*\n)+)', build).group(1)

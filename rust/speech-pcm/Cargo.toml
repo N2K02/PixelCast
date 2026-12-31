@@ -1,0 +1,22 @@
+[package]
+name = "n2k02-speech-pcm"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "n2k02_speech_pcm"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni-sys = "=0.4.1"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+strip = true
+panic = "abort"
