@@ -66,7 +66,7 @@ dependencies {
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-    implementation("dev.n2k02:updater:0.1.52")
+    implementation("dev.n2k02:updater:0.1.54")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20261213") // Android's own is only a stub in unit tests
 }
@@ -117,7 +117,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to "0.1.21", "updater" to "0.1.52").forEach { (artifact, version) ->
+            mapOf("theme" to "0.1.21", "updater" to "0.1.54").forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
