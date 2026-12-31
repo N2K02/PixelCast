@@ -47,7 +47,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: ./.github/actions/setup-rust
       - name: Configure APK build channel
         run: |
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then

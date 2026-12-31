@@ -26,6 +26,28 @@ class PublicReleaseContract(unittest.TestCase):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))
 
+    def test_optional_arne_lan_package_is_pinned_and_host_fixture_test_only(self):
+        build = (ROOT / 'app/build.gradle.kts').read_text()
+        settings = (ROOT / 'settings.gradle.kts').read_text()
+        self.assertRegex(build, r'val arneLanVersion = "0\.1\.0-exp-[0-9a-f]{12}"')
+        self.assertRegex(build, r'val arneLanAarSha256 = "[0-9a-f]{64}"')
+        self.assertRegex(build, r'val arneLanHostSha256 = "[0-9a-f]{64}"')
+        self.assertIn('implementation("dev.n2k02:networkcore-lan:$arneLanVersion")', build)
+        self.assertNotRegex(build, r'implementation\("dev\.n2k02:networkcore:')
+        self.assertNotRegex(build, r'implementation\("dev\.n2k02:networkcore-lan-host-')
+        self.assertIn('detachedConfiguration(dependency)', build)
+        self.assertIn('sha256ArneLan(artifact) == arneLanAarSha256', build)
+        self.assertIn('dependsOn(verifyArneLanArtifact)', build)
+        self.assertIn('sha256ArneLan(fixture) == arneLanHostSha256', build)
+        self.assertIn('dependsOn(unpackArneLanHost)', build)
+        self.assertIn('jvmArgs("-Xcheck:jni")', build)
+        self.assertIn('"networkcore-lan" to arneLanVersion', build)
+        self.assertIn('"n2k02NetworkCore" to "networkcore-lan"', settings)
+        self.assertIn('"n2k02NetworkCore" to "networkcore-lan-host-linux-x86_64"', settings)
+        self.assertFalse((ROOT / 'rust/http-range').exists(), "removed duplicate native parser")
+        for p in (ROOT / '.github/workflows').glob('*.yml'):
+            self.assertNotIn('./.github/actions/setup-rust', p.read_text(), str(p))
+
     def test_stable_has_one_automatic_trigger(self):
         build = (ROOT / '.github/workflows/build.yml').read_text()
         events = re.search(r'(?m)^on:\n((?:[ \t].*\n)+)', build).group(1)

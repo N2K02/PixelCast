@@ -100,20 +100,19 @@ Android DLNA/UPnP media casting app for sending local videos and music from a ph
 
 The APK is distributed through GitHub Releases. If no release is available, check the repository's Releases page for future published builds. Google indexing is not guaranteed; this section provides clear crawlable links for visitors and search engines.
 
-### Native HTTP Range parser
+### Shared native HTTP Range parser
 
-The local media server interprets bounded ASCII byte-range requests using a small Rust/JNI
-library (no Rust allocator or standard-library payload), retaining the Kotlin parser for unsupported native ABIs, missing libraries and unusual
-Unicode input. The app's existing file IO, connection lifecycle, authentication (where applicable)
-and Android network permission handling remain in Kotlin. This does not change the HTTP behavior
-or claim improved transfer speed. Native and Kotlin results must agree; CI measures parser timing
-with JNI overhead. Emulator comparison records actual same-fixture HTTP latency/throughput,
-app CPU ticks and PSS, and signed stable versus minified candidate compressed APK sizes.
+The local media server uses the optional ARNE `dev.n2k02:networkcore-lan:0.1.0-exp-c4bc3bba1919`
+library for bounded ASCII range interpretation, retaining the original Kotlin fallback for
+unsupported input, missing libraries or ABI issues. It uses permissive DLNA range policy, preserving existing
+HTTP behavior. File IO, authorization (where applicable), local network permissions, socket
+lifecycle and casting/sync stay app-owned. No cellular routing, HTTPS client engine or
+unnecessary runtime dependencies are added.
 
-Build prerequisites: Rustup with Rust 1.101.0, its aarch64-linux-android,
-armv7-linux-androideabi and x86_64-linux-android targets, Python 3, and Android NDK
-28.2.13676358 (set ANDROID_HOME or ANDROID_SDK_ROOT). The Gradle build generates
-the native libraries from locked Rust dependencies; ELF load segments must be 16 KiB aligned.
-Run cargo test --locked in rust/http-range for Rust unit/property tests. The existing
-Gradle testDebugUnitTest task also builds native host JNI and requires parity through the actual
-Kotlin/Rust boundary. Release emulator tests require a native parsing marker from a real HTTP request.
+The shared AAR is version- and SHA-256-pinned, preserves ARM64, ARMv7 and x86_64, and
+has 16 KiB-aligned ELF load segments. Builds require the existing N2K02 Packages access.
+Actual host JNI tests use the separately version-pinned, SHA-verified Linux x86_64 host fixture
+(test-only, never in the APK) with CheckJNI, unchanged fallback parity and JNI boundary tests.
+The signed minified release emulator must exercise actual native parsing and exact range
+responses, preserving all existing app checks. Comparative CPU, PSS, APK payload and
+HTTP workload metrics are observations, not guaranteed network/battery gains.

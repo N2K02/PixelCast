@@ -17,14 +17,27 @@ class RustRangeBenchmarkTest(unittest.TestCase):
             apk = Path(d) / "fixture.apk"
             with zipfile.ZipFile(apk, "w", compression=zipfile.ZIP_DEFLATED) as z:
                 z.writestr("META-INF/signature", b"cert")
-                z.writestr("lib/arm64-v8a/libn2k02_http_range.so", b"x" * 1000)
+                z.writestr("lib/arm64-v8a/libn2k02_networkcore_lan.so", b"x" * 1000)
                 z.writestr("lib/x86_64/libother.so", b"y" * 1000)
                 z.writestr("classes.dex", b"z" * 500)
             sizes = apk_sizes(apk)
             self.assertEqual(sizes["rust_uncompressed_bytes"], 1000)
             self.assertEqual(sizes["rust_abis"], ["arm64-v8a"])
+            self.assertEqual(sizes["shared_lan_abis"], ["arm64-v8a"])
+            self.assertEqual(sizes["legacy_range_files"], 0)
             self.assertGreater(sizes["native_compressed_bytes"], sizes["rust_compressed_bytes"])
             self.assertLess(sizes["zip_payload_compressed_bytes"], sizes["apk_bytes"])
+
+    def test_sizes_detect_legacy_duplicate_native_payload(self):
+        with tempfile.TemporaryDirectory() as d:
+            apk = Path(d) / "duplicate.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("lib/arm64-v8a/libn2k02_http_range.so", b"old")
+                z.writestr("lib/arm64-v8a/libn2k02_networkcore_lan.so", b"new")
+            sizes = apk_sizes(apk)
+            self.assertEqual(sizes["legacy_range_files"], 1)
+            self.assertEqual(sizes["shared_lan_abis"], ["arm64-v8a"])
+            self.assertEqual(sizes["rust_abis"], ["arm64-v8a", "arm64-v8a"])
 
     def test_proc_cpu_and_pss(self):
         def shell(command, check=True):

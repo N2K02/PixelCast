@@ -23,13 +23,17 @@ def apk_sizes(path):
     with zipfile.ZipFile(path) as z:
         entries = z.infolist()
         native = [i for i in entries if i.filename.startswith("lib/") and i.filename.endswith(".so")]
-        rust = [i for i in native if i.filename.endswith("/libn2k02_http_range.so")]
+        legacy = [i for i in native if i.filename.endswith("/libn2k02_http_range.so")]
+        shared = [i for i in native if i.filename.endswith("/libn2k02_networkcore_lan.so")]
+        rust = legacy + shared
         return {
             "apk_bytes": Path(path).stat().st_size,
             "native_compressed_bytes": sum(i.compress_size for i in native),
             "rust_compressed_bytes": sum(i.compress_size for i in rust),
             "rust_uncompressed_bytes": sum(i.file_size for i in rust),
             "rust_abis": sorted(i.filename.split("/")[1] for i in rust),
+            "shared_lan_abis": sorted(i.filename.split("/")[1] for i in shared),
+            "legacy_range_files": len(legacy),
             # The emulator candidate is re-signed by a disposable key, so report payload separately.
             "zip_payload_compressed_bytes": sum(i.compress_size for i in entries
                                                 if not i.filename.startswith("META-INF/")),
@@ -70,8 +74,8 @@ def stable_apk(repo, candidate, out):
         raise AssertionError("Published stable reference has no verified signing certificate")
     stable, tested = apk_sizes(work), apk_sizes(candidate)
     expected = ["arm64-v8a", "armeabi-v7a", "x86_64"]
-    if tested["rust_abis"] != expected:
-        raise AssertionError(f"Candidate did not package all existing ABIs: {tested['rust_abis']}")
+    if tested["rust_abis"] != expected or tested["shared_lan_abis"] != expected or tested["legacy_range_files"] != 0:
+        raise AssertionError(f"Candidate must contain only one shared LAN parser for every existing ABI: {tested['rust_abis']}")
     result = {"stable_release": release["tag_name"], "stable_target": release["target_commitish"],
               "stable_sha256": digest,
               "stable_asset_url": asset["browser_download_url"], "stable_signer": cert_sha,

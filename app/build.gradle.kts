@@ -1,3 +1,7 @@
+import java.security.MessageDigest
+import java.io.File
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -52,6 +56,15 @@ android {
     }
 }
 
+// Exact independently verified optional ARNE LAN artifact and Linux-only test fixture.
+val arneLanVersion = "0.1.0-exp-c4bc3bba1919"
+val arneLanAarSha256 = "9d1a26b69d64b9d28d52b8d75e6a9c1be2017103bcea3142f2b18afd73e76e1d"
+val arneLanHostSha256 = "4ea4bde86a8f27167375e42f8b8abb29651fe844fdd57d261a3c6f2ed838205b"
+val arneLanHostFixture = configurations.create("arneLanHostFixture") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    isTransitive = false
+}
 dependencies {
     // Material 3 Expressive (MaterialExpressiveTheme, expressive shapes/motion/components)
     implementation("androidx.compose.material3:material3:1.6.0-alpha03")
@@ -67,6 +80,8 @@ dependencies {
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
     implementation("dev.n2k02:updater:0.1.54")
+    implementation("dev.n2k02:networkcore-lan:$arneLanVersion")
+    add(arneLanHostFixture.name, "dev.n2k02:networkcore-lan-host-linux-x86_64:$arneLanVersion@jar")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20261213") // Android's own is only a stub in unit tests
 }
@@ -113,11 +128,14 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { name ->
             val resolved = configurations.getByName(name).incoming.resolutionResult.allComponents
                 .mapNotNull { it.moduleVersion }
+            check(resolved.none { it.group == "dev.n2k02" && it.name == "networkcore-lan-host-linux-x86_64" }) {
+                "$name must not resolve the test-only ARNE LAN host fixture"
+            }
             val modules = resolved.filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to "0.1.21", "updater" to "0.1.54").forEach { (artifact, version) ->
+            mapOf("theme" to "0.1.21", "updater" to "0.1.54", "networkcore-lan" to arneLanVersion).forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
@@ -132,34 +150,65 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 }
 
 
-// Rust byte-range parsing is compiled for the same three ABIs as the existing native speech
-// library. The generated .so directories are build outputs, never checked into Git.
-val rangeRustRoot = rootProject.file("rust/http-range")
-val rangeRustOutput = layout.buildDirectory.dir("generated/rust/http-range/jniLibs")
-val buildRustRange = tasks.register<Exec>("buildRustRange") {
-    inputs.files(fileTree(rangeRustRoot) {
-        include("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src/**", "build-android.py")
-    })
-    outputs.dir(rangeRustOutput)
-    commandLine("python3", rangeRustRoot.resolve("build-android.py"), rangeRustOutput.get().asFile)
+// The original checked parser is now published as a small optional shared AAR.
+// Verify the original external AAR, not AGP's transformed variant artifacts.
+fun sha256ArneLan(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { stream ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = stream.read(buffer)
+            if (n < 0) break
+            if (n > 0) digest.update(buffer, 0, n)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
-// AGP 9.5.3 sourceSets requires a concrete File, not a Directory provider.
-android.sourceSets.getByName("main").jniLibs.srcDir(rangeRustOutput.get().asFile)
-tasks.matching {
-    it.name == "preBuild" || it.name.endsWith("JniLibFolders") || it.name.endsWith("NativeLibs")
-}.configureEach { dependsOn(buildRustRange) }
+val verifyArneLanArtifact = tasks.register("verifyArneLanArtifact") {
+    group = "verification"
+    description = "Verify exact ARNE LAN package digest before Android builds"
+    doLast {
+        val dependency = project.dependencies.create("dev.n2k02:networkcore-lan:$arneLanVersion@aar")
+        val artifact = project.configurations.detachedConfiguration(dependency).apply { isTransitive = false }.singleFile
+        check(sha256ArneLan(artifact) == arneLanAarSha256) { "ARNE LAN AAR checksum mismatch" }
+        logger.lifecycle("Verified ARNE LAN AAR $arneLanVersion SHA-256")
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyArneLanArtifact)
+}
 
-// Real host JVM/JNI tests compare against the unchanged Kotlin fallback. They do not silently
-// skip just because the Android library can't be loaded on a desktop.
-val rangeHostOutput = layout.buildDirectory.dir("generated/rust/http-range/host")
-val buildRustRangeHost = tasks.register<Exec>("buildRustRangeHost") {
-    inputs.files(fileTree(rangeRustRoot) { include("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src/**") })
-    outputs.dir(rangeHostOutput)
-    workingDir(rangeRustRoot)
-    commandLine("cargo", "build", "--locked", "--release", "--target-dir", rangeHostOutput.get().asFile)
+// Use exact test-only host JNI bytes verified by shared library CI. Do not put this
+// fixture on the app's compile/runtime classpaths or package it into any APK.
+val arneLanHostDir = layout.buildDirectory.dir("generated/arne-lan/host")
+val unpackArneLanHost = tasks.register("unpackArneLanHost") {
+    inputs.files(arneLanHostFixture)
+    inputs.property("hostDigest", arneLanHostSha256)
+    outputs.dir(arneLanHostDir)
+    doLast {
+        check(System.getProperty("os.name").equals("Linux", ignoreCase = true) &&
+            System.getProperty("os.arch") in setOf("amd64", "x86_64")) {
+            "Actual ARNE LAN JNI host tests require Linux x86_64; use the app CI"
+        }
+        val fixture = arneLanHostFixture.singleFile
+        check(sha256ArneLan(fixture) == arneLanHostSha256) { "ARNE LAN host fixture checksum mismatch" }
+        val name = "libn2k02_networkcore_lan.so"
+        ZipFile(fixture).use { archive ->
+            val entries = archive.entries().asSequence().toList()
+            val native = entries.filter { it.name == name }
+            check(native.size == 1 && !native.single().isDirectory &&
+                native.single().size in 1L..65536L) { "Invalid ARNE host fixture" }
+            val destination = arneLanHostDir.get().asFile.resolve(name)
+            destination.parentFile.mkdirs()
+            val bytes = archive.getInputStream(native.single()).use { it.readNBytes(65537) }
+            check(bytes.size.toLong() == native.single().size && bytes.size <= 65536) { "Invalid native payload length" }
+            destination.writeBytes(bytes)
+        }
+    }
 }
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-    dependsOn(buildRustRangeHost)
-    systemProperty("java.library.path", rangeHostOutput.get().asFile.resolve("release").absolutePath)
+    dependsOn(unpackArneLanHost)
+    systemProperty("java.library.path", arneLanHostDir.get().asFile.absolutePath)
+    jvmArgs("-Xcheck:jni")
     testLogging.showStandardStreams = true
 }

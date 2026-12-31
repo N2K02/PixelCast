@@ -1,6 +1,7 @@
 package com.pixelcast.app
 
 import org.junit.Assert.*
+import dev.n2k02.networkcore.lan.ServerRange
 import org.junit.Test
 import java.lang.management.ManagementFactory
 import kotlin.random.Random
@@ -29,11 +30,12 @@ class RustHttpRangeTest {
     }
 
     @Test fun privateJniBoundaryRejectsNullOversizeAndShortResultWithoutCrashing() {
-        val method = RustHttpRange::class.java.getDeclaredMethod(
-            "parseNative", String::class.java, java.lang.Long.TYPE, LongArray::class.java)
+        val method = ServerRange::class.java.getDeclaredMethod(
+            "parseNative", String::class.java, java.lang.Long.TYPE, java.lang.Integer.TYPE, LongArray::class.java)
         method.isAccessible = true
         fun call(header: String?, result: LongArray?): Int =
-            method.invoke(RustHttpRange, header, 10L, result) as Int
+            method.invoke(null, header, 10L, 1, result) as Int
+        assertEquals(-2, method.invoke(null, "bytes=1-2", 10L, 99, LongArray(2)) as Int)
         assertEquals(-2, call(null, LongArray(2)))
         assertEquals(-2, call("bytes=1-2", null))
         assertEquals(-2, call("bytes=1-2", LongArray(1)))
