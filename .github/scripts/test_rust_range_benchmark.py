@@ -1,12 +1,13 @@
 import http.server
 import json
 import tempfile
+import random
 import threading
 import unittest
 import zipfile
 from pathlib import Path
 
-from rust_range_benchmark import apk_sizes, compare_http, proc_sample
+from rust_range_benchmark import apk_sizes, compare_http, proc_sample, label_app_fixtures
 
 
 class RustRangeBenchmarkTest(unittest.TestCase):
@@ -31,8 +32,40 @@ class RustRangeBenchmarkTest(unittest.TestCase):
             return "TOTAL PSS: 42"
         self.assertEqual(proc_sample(shell, "fixture"), {"pid": "42", "cpu_ticks": 23, "pss_kib": 42})
 
+    def test_reinstall_fixture_uses_current_owner_and_categories(self):
+        root = "/data/user/0/com.pixelcast.app"
+        path = "/data/data/com.pixelcast.app/files/one.mp4"
+        previous = "u:object_r:app_data_file:s0:c237,c256,c512,c768"
+        current = "u:object_r:app_data_file:s0:c238,c256,c512,c768"
+        state = {"owner": "10237:10237", "label": previous}
+        commands = []
+        def shell(command):
+            commands.append(command)
+            if command == f"stat -c %u:%g {root}": return "10238:10238"
+            if command == f"ls -Zd {root}": return current + " " + root
+            if command == f"chown 10238:10238 {path}":
+                state["owner"] = "10238:10238"
+                return ""
+            if command == f"chcon {current} {path}":
+                state["label"] = current
+                return ""
+            if command == f"stat -c %u:%g {path}": return state["owner"]
+            if command == f"ls -Zd {path}": return state["label"] + " " + path
+            self.fail(f"Unexpected command: {command}")
+        label_app_fixtures(shell, "com.pixelcast.app", [path])
+        self.assertEqual(state, {"owner": "10238:10238", "label": current})
+        self.assertFalse(any("setenforce" in command for command in commands))
+        with self.assertRaises(AssertionError):
+            label_app_fixtures(shell, "com.pixelcast.app", ["/data/local/tmp/other"])
+        # A chcon that claims success but leaves the old category is a hard test failure.
+        def broken_shell(command):
+            return "" if command.startswith("chcon") else shell(command)
+        state["label"] = previous
+        with self.assertRaises(AssertionError):
+            label_app_fixtures(broken_shell, "com.pixelcast.app", [path])
+
     def test_compare_verifies_real_range_bytes_and_records_samples(self):
-        sample = bytes((i * 73 + 5) % 256 for i in range(300_000))
+        sample = random.Random(300073).randbytes(300_000)
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_): pass
             def do_GET(self):

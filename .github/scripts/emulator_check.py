@@ -5,9 +5,10 @@ The TV below answers the same UPnP calls as a real one, so this covers what unit
 start-up of the shrunk build, permissions, casting, queue, resume, and recovery.
 """
 import http.client
-from rust_range_benchmark import stable_apk, compare_http, verify_reference_version
+from rust_range_benchmark import stable_apk, compare_http, verify_reference_version, label_app_fixtures
 from reliability import assert_quit, capture_layout, cold_start_baseline, record
 import os
+import random
 import re
 import subprocess
 import sys
@@ -182,10 +183,10 @@ def casts(require_native=True):
     for name, size in (("one.mp4", 300_000), ("two.mp4", 5_000)):
         fixture = os.path.join(OUT, "..", "fixture-" + name)
         with open(fixture, "wb") as f:
-            f.write(bytes((i * 73 + 5) % 256 for i in range(size)))
+            f.write(random.Random(size + 73).randbytes(size))
         adb("push", fixture, f"{FILES}/{name}")
     shell(f"printf '1\\n00:00:01,000 --> 00:00:02,000\\nD\\351j\\340 vu\\n' > {FILES}/s.srt")
-    shell(f"chown -R $(stat -c %u:%g /data/data/{PACKAGE}) {FILES}; restorecon -R {FILES}", check=False)
+    label_app_fixtures(shell, PACKAGE, [FILES, f"{FILES}/one.mp4", f"{FILES}/two.mp4", f"{FILES}/s.srt"])
     cast("one.mp4", "two.mp4")
     see("Playing on PretendTV")
     see("1 of 2")
@@ -505,7 +506,8 @@ def listens():
         tap("Make subtitles by itself")
         screenshot("12-subtitle-settings")
         back()
-        shell(f"cp {FILES}/talk.mp4 {FILES}/again.mp4; chown $(stat -c %u:%g /data/data/{PACKAGE}) {FILES}/again.mp4; restorecon {FILES}/again.mp4")
+        shell(f"cp {FILES}/talk.mp4 {FILES}/again.mp4")
+        label_app_fixtures(shell, PACKAGE, [f"{FILES}/again.mp4"])
         shell(share.replace("talk.mp4", "again.mp4"))
         see("Subtitles made on this phone", 120)
         wait_for("the work has ended", lambda: "SubtitleService" not in shell(f"dumpsys activity services {PACKAGE}"), 20)

@@ -10,6 +10,7 @@ import json
 import os
 import re
 import statistics
+import shlex
 import subprocess
 import time
 import urllib.request
@@ -88,6 +89,39 @@ def verify_reference_version(shell, package, out):
     if not found or found.group(1).strip() != version:
         raise AssertionError(f"Installed signed stable version does not match {version}")
     print(f"  installed published stable versionName={version}", flush=True)
+
+
+
+def label_app_fixtures(shell, package, paths):
+    """Assign ONLY synthetic files in this disposable emulator to the newly installed app.
+
+    The signed stable and separately installed candidate can receive different app UIDs and
+    SELinux categories. A root adb push or generic restorecon can leave the old categories.
+    Read the current app data directory's category from /data/user/0, never reuse the previous
+    installation's label and never disable SELinux. Verify every generated fixture.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_.]+", package):
+        raise AssertionError("Invalid fixture package")
+    root = f"/data/user/0/{package}"
+    fixture_root = f"/data/data/{package}/files"
+    if any(not (path == fixture_root or path.startswith(fixture_root + "/")) or
+           ".." in Path(path).parts for path in paths):
+        raise AssertionError("Refusing to relabel non-fixture data")
+    owner = shell(f"stat -c %u:%g {root}").strip()
+    label = shell(f"ls -Zd {root}").strip().split()[0]
+    if not re.fullmatch(r"\d+:\d+", owner) or not re.fullmatch(
+            r"u:object_r:app_data_file:s0:c\d+(?:,c\d+)*", label):
+        raise AssertionError(f"Unexpected current app data owner or SELinux context: {owner}, {label}")
+    quoted = " ".join(shlex.quote(p) for p in paths)
+    shell(f"chown {owner} {quoted}")
+    shell(f"chcon {label} {quoted}")
+    for path in paths:
+        target = shlex.quote(path)
+        current_owner = shell(f"stat -c %u:%g {target}").strip()
+        current_label = shell(f"ls -Zd {target}").strip().split()[0]
+        if current_owner != owner or current_label != label:
+            raise AssertionError(f"Synthetic fixture failed current-app owner/context verification: {path}")
+    print("  synthetic fixtures have the currently installed app's owner and SELinux context", flush=True)
 
 
 def proc_sample(shell, package):
