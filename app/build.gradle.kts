@@ -57,6 +57,8 @@ android {
 }
 
 // Exact independently verified optional ARNE LAN artifact and Linux-only test fixture.
+val networkCoreVersion = "0.1.0-exp-306c8ac99a78"
+val networkCoreChecksum = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
 val arneLanVersion = "0.1.0-exp-c4bc3bba1919"
 val arneLanAarSha256 = "9d1a26b69d64b9d28d52b8d75e6a9c1be2017103bcea3142f2b18afd73e76e1d"
 val arneLanHostSha256 = "4ea4bde86a8f27167375e42f8b8abb29651fe844fdd57d261a3c6f2ed838205b"
@@ -79,7 +81,7 @@ dependencies {
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-    implementation("dev.n2k02:updater:0.1.54")
+    implementation("dev.n2k02:updater:0.1.0-exp-15094e780544")
     implementation("dev.n2k02:networkcore-lan:$arneLanVersion")
     add(arneLanHostFixture.name, "dev.n2k02:networkcore-lan-host-linux-x86_64:$arneLanVersion@jar")
     testImplementation("junit:junit:4.13.2")
@@ -88,7 +90,7 @@ dependencies {
 
  
 // Shared updater compatibility contract: every Android build must use a pinned
-// dev.n2k02:updater version >= 0.1.19. This task is also available standalone.
+// dev.n2k02:updater version >= 0.1.19, or the exact owner-approved experimental artifact below.
 val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
     group = "verification"
     description = "Reject missing, dynamic, or outdated shared Android updater dependencies"
@@ -102,6 +104,8 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         }
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
+            // This immutable prerelease is based on the compact 0.1.54 line.
+            if (version == "0.1.0-exp-15094e780544") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -126,8 +130,8 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     doLast {
         val expected = "1.6.0-alpha03"
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { name ->
-            val resolved = configurations.getByName(name).incoming.resolutionResult.allComponents
-                .mapNotNull { it.moduleVersion }
+            val resolution = configurations.getByName(name).incoming.resolutionResult
+            val resolved = resolution.allComponents.mapNotNull { it.moduleVersion }
             check(resolved.none { it.group == "dev.n2k02" && it.name == "networkcore-lan-host-linux-x86_64" }) {
                 "$name must not resolve the test-only ARNE LAN host fixture"
             }
@@ -135,12 +139,27 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to "0.1.21", "updater" to "0.1.54", "networkcore-lan" to arneLanVersion).forEach { (artifact, version) ->
+            mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-15094e780544", "networkcore-lan" to arneLanVersion).forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
                 }
                 logger.lifecycle("$name resolved dev.n2k02:$artifact:$version")
+            }
+            // Regular Core is only the updater's runtime implementation, not an app API.
+            val core = resolved.filter { it.group == "dev.n2k02" && it.name == "networkcore" }
+            check(core.all { it.version == networkCoreVersion }) { "$name resolved unexpected NetworkCore $core" }
+            if (name.endsWith("RuntimeClasspath")) {
+                check(core.size == 1) { "$name missing updater's transitive NetworkCore" }
+                check(resolution.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>().any { edge ->
+                    val parent = edge.from.moduleVersion
+                    val selected = edge.selected.moduleVersion
+                    parent?.group == "dev.n2k02" && parent.name == "updater" &&
+                        parent.version == "0.1.0-exp-15094e780544" &&
+                        selected?.group == "dev.n2k02" && selected.name == "networkcore" &&
+                        selected.version == networkCoreVersion
+                }) { "$name missing exact updater -> NetworkCore runtime dependency" }
+                logger.lifecycle("$name verified updater runtime edge to NetworkCore $networkCoreVersion")
             }
         }
     }
@@ -211,4 +230,36 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     systemProperty("java.library.path", arneLanHostDir.get().asFile.absolutePath)
     jvmArgs("-Xcheck:jni")
     testLogging.showStandardStreams = true
+}
+
+// Verify the immutable updater AAR before any APK build. NetworkCore is also
+// independently checksum-verified below, including its transitive use only for updates.
+val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdaterArtifact") {
+    group = "verification"
+    doLast {
+        val expected = mapOf(
+            "updater:0.1.0-exp-15094e780544" to "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1",
+            "networkcore:0.1.0-exp-306c8ac99a78" to "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+        )
+        expected.forEach { (coordinate, checksum) ->
+            val dependency = project.dependencies.create("dev.n2k02:$coordinate@aar")
+            val artifact = project.configurations.detachedConfiguration(dependency).apply { isTransitive = false }.singleFile
+            val digest = MessageDigest.getInstance("SHA-256")
+            artifact.inputStream().use { stream ->
+                val buffer = ByteArray(65536)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    if (count > 0) digest.update(buffer, 0, count)
+                }
+            }
+            check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == checksum) {
+                "Shared package checksum mismatch: $coordinate"
+            }
+            logger.lifecycle("Verified dev.n2k02:$coordinate AAR SHA-256")
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyExperimentalUpdaterArtifact)
 }

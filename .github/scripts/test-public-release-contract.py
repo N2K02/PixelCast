@@ -3,6 +3,9 @@
 from pathlib import Path
 import re
 import unittest
+import tempfile
+import textwrap
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -16,10 +19,10 @@ class PublicReleaseContract(unittest.TestCase):
 
     def test_runtime_uses_public_release_adapter(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
-        versions = re.findall(r'dev.n2k02:updater:(\d+\.\d+\.\d+)', build)
+        versions = re.findall(r'\bimplementation\(\x22dev\.n2k02:updater:([^\x22]+)\x22\)', build)
         self.assertTrue(versions)
-        self.assertEqual(set(versions), {'0.1.54'})
-        self.assertIn('"updater" to "0.1.54"', build)
+        self.assertEqual(set(versions), {'0.1.0-exp-15094e780544'})
+        self.assertIn('"updater" to "0.1.0-exp-15094e780544"', build)
         self.assertIn('listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")', build)
         self.assertIn('dependsOn(verifyComposeMaterial3RuntimeAbi)', build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
@@ -47,6 +50,31 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertFalse((ROOT / 'rust/http-range').exists(), "removed duplicate native parser")
         for p in (ROOT / '.github/workflows').glob('*.yml'):
             self.assertNotIn('./.github/actions/setup-rust', p.read_text(), str(p))
+
+    def test_exact_experimental_updater_guard_and_immutable_aar(self):
+        build = (ROOT / 'app/build.gradle.kts').read_text()
+        self.assertIn('if (version == "0.1.0-exp-15094e780544") return@forEach', build)
+        self.assertIn('"updater:0.1.0-exp-15094e780544" to "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"', build)
+        self.assertIn('if (name.endsWith("RuntimeClasspath"))', build)
+        self.assertIn('resolution.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()', build)
+        self.assertIn('parent.name == "updater"', build)
+        self.assertIn('selected.version == networkCoreVersion', build)
+        self.assertIn('5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381', build)
+        self.assertIn('dependsOn(verifyExperimentalUpdaterArtifact)', build)
+        self.assertIn('"n2k02NetworkCore" to "networkcore"', (ROOT / 'settings.gradle.kts').read_text())
+        self.assertIn('verify-networkcore-apk.py', (ROOT / '.github/workflows/build.yml').read_text())
+        self.assertIn('verify-networkcore-apk.py', (ROOT / '.github/workflows/emulator-check.yml').read_text())
+        guard = (ROOT / '.github/workflows/updater-version-guard.yml').read_text()
+        code = textwrap.dedent(guard.split("python3 - <<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0])
+        for version, allowed in (("0.1.0-exp-15094e780544", True), ("0.1.54", True),
+                                 ("0.1.18", False), ("0.1.+", False),
+                                 ("0.1.0-exp-000000000000", False), ("0.1.54-rc1", False)):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
+                project = Path(tmp) / "app"
+                project.mkdir()
+                (project / "build.gradle.kts").write_text(build.replace("0.1.0-exp-15094e780544", version, 1))
+                result = subprocess.run(["python3", "-c", code], cwd=tmp, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
 
     def test_stable_has_one_automatic_trigger(self):
         build = (ROOT / '.github/workflows/build.yml').read_text()
