@@ -64,8 +64,8 @@ dependencies {
 
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
-    implementation("dev.n2k02:theme:0.1.20")
-    implementation("dev.n2k02:updater:0.1.49")
+    implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:updater:0.1.52")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20261213") // Android's own is only a stub in unit tests
 }
@@ -106,15 +106,22 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 // Check the *resolved* Material 3 implementation, not just the requested dependency.
 val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3RuntimeAbi") {
     group = "verification"
-    description = "Reject Material 3 version mismatches on both compile and runtime classpaths"
+    description = "Check resolved Material 3 ABI and published shared pins on compile/runtime classpaths"
     doLast {
         val expected = "1.6.0-alpha03"
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { name ->
-            val modules = configurations.getByName(name).incoming.resolutionResult.allComponents
+            val resolved = configurations.getByName(name).incoming.resolutionResult.allComponents
                 .mapNotNull { it.moduleVersion }
-                .filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
+            val modules = resolved.filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
+            }
+            mapOf("theme" to "0.1.21", "updater" to "0.1.52").forEach { (artifact, version) ->
+                val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
+                check(actual.isNotEmpty() && actual.all { it.version == version }) {
+                    "$name resolves dev.n2k02:$artifact $actual, expected $version"
+                }
+                logger.lifecycle("$name resolved dev.n2k02:$artifact:$version")
             }
         }
     }
