@@ -129,7 +129,7 @@ def become_root():
     adb("wait-for-device")
 
 
-def run(package, checks):
+def run(package, checks, final_check=None):
     """Runs the checks in order; always leaves a screenshot and the log behind."""
     failure = None
     try:
@@ -137,6 +137,9 @@ def run(package, checks):
             print("== " + (check.__doc__ or check.__name__), flush=True)
             check()
             alive(package)
+        if final_check:
+            print("== " + (final_check.__doc__ or final_check.__name__), flush=True)
+            final_check()
     except Exception as error:  # report every kind of failure the same way
         failure = f"{type(error).__name__}: {error}"
         try:
