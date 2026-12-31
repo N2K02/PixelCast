@@ -4,6 +4,7 @@ import tempfile
 import random
 import threading
 import unittest
+from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
@@ -63,6 +64,47 @@ class RustRangeBenchmarkTest(unittest.TestCase):
         state["label"] = previous
         with self.assertRaises(AssertionError):
             label_app_fixtures(broken_shell, "com.pixelcast.app", [path])
+
+    def test_subtitle_fixtures_relabel_before_actual_share(self):
+        # Exercise the whole subtitle test orchestration without network/device access.
+        # Each fixture must use the exact-current-package labeller after writing and before
+        # sharing it with the app. A blanket restorecon could reset already verified files.
+        with tempfile.TemporaryDirectory() as d, patch.dict("os.environ", {"CHECK_OUT": d}):
+            import emulator_check as check
+        events = []
+        def shell(command, **kwargs):
+            events.append(("shell", command))
+            if command.startswith("cat "):
+                return "00:00:03,000 --> 00:00:04,000 one zero eight three"
+            return ""
+        def adb(*args, **kwargs):
+            events.append(("adb", args))
+            return ""
+        def label(actual_shell, package, paths):
+            self.assertIs(actual_shell, shell)
+            self.assertEqual(package, check.PACKAGE)
+            events.append(("label", tuple(paths)))
+        with patch.multiple(check, shell=shell, adb=adb, label_app_fixtures=label,
+                            tap=lambda *a, **k: None, see=lambda *a, **k: None,
+                            screenshot=lambda *a, **k: None, back=lambda: None,
+                            wait_for=lambda *a, **k: True, ok=lambda *a, **k: None), \
+             patch.object(check.urllib.request, "urlretrieve"), \
+             patch.object(check.subprocess, "run"):
+            check.listens()
+        for name, write_kind, write_fragment in (
+                ("talk.mp4", "adb", f"{check.FILES}/talk.mp4"),
+                ("again.mp4", "shell", f"cp {check.FILES}/talk.mp4 {check.FILES}/again.mp4")):
+            path = f"{check.FILES}/{name}"
+            written = next(i for i, (kind, value) in enumerate(events)
+                           if kind == write_kind and write_fragment in value)
+            labelled = events.index(("label", (path,)))
+            shared = next(i for i, (kind, value) in enumerate(events)
+                          if kind == "shell" and "android.intent.action.SEND" in value
+                          and value.endswith(f"file://{path}"))
+            self.assertLess(written, labelled)
+            self.assertLess(labelled, shared)
+        self.assertFalse(any("restorecon" in str(value) or "setenforce" in str(value)
+                             for _, value in events))
 
     def test_compare_verifies_real_range_bytes_and_records_samples(self):
         sample = random.Random(300073).randbytes(300_000)

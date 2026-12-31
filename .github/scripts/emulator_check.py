@@ -478,7 +478,9 @@ def listens():
                     "-i", f"{work}/speech.wav", "-af", "adelay=3000:all=1,apad=pad_dur=2,aresample=48000", "-ac", "2",
                     "-t", "14", "-pix_fmt", "yuv420p", "-c:a", "aac", f"{work}/talk.mp4"], check=True)
     adb("push", f"{work}/talk.mp4", f"{FILES}/talk.mp4")
-    shell(f"chown $(stat -c %u:%g /data/data/{PACKAGE}) {FILES}/talk.mp4; restorecon -R {FILES}", check=False)
+    # Never restorecon recursively here: app-private synthetic fixtures can keep the old
+    # stable installation's category after the signed-stable -> candidate reinstall.
+    label_app_fixtures(shell, PACKAGE, [f"{FILES}/talk.mp4"])
     share = (f"am start -W -n {PACKAGE}/.MainActivity -a android.intent.action.SEND -t video/mp4 "
              f"--eu android.intent.extra.STREAM file://{FILES}/talk.mp4")
     shell(share)
