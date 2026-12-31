@@ -143,8 +143,11 @@ val buildRustRange = tasks.register<Exec>("buildRustRange") {
     outputs.dir(rangeRustOutput)
     commandLine("python3", rangeRustRoot.resolve("build-android.py"), rangeRustOutput.get().asFile)
 }
-android.sourceSets.getByName("main").jniLibs.srcDir(rangeRustOutput)
-tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(buildRustRange) }
+// AGP 9.5.3 sourceSets requires a concrete File, not a Directory provider.
+android.sourceSets.getByName("main").jniLibs.srcDir(rangeRustOutput.get().asFile)
+tasks.matching {
+    it.name == "preBuild" || it.name.endsWith("JniLibFolders") || it.name.endsWith("NativeLibs")
+}.configureEach { dependsOn(buildRustRange) }
 
 // Real host JVM/JNI tests compare against the unchanged Kotlin fallback. They do not silently
 // skip just because the Android library can't be loaded on a desktop.

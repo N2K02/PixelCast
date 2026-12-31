@@ -1,15 +1,16 @@
 //! Safe, allocation-free byte-range interpretation. JNI only converts the bounded header/result.
 //! The two applications have intentionally different malformed/overflow policies.
-#![cfg_attr(not(test), no_std)]
+#![cfg_attr(all(not(test), any(target_os = "android", target_os = "linux")), no_std)]
 
-// No allocator or Rust standard-library payload is required for this parser.
-#[cfg(not(test))]
+// No allocator or Rust standard-library payload on Android; Linux host tests use the same lean binary.
+// Other development hosts may use std when their C runtime cannot be linked as libc.
+#[cfg(all(not(test), any(target_os = "android", target_os = "linux")))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     // SAFETY: libc abort never returns. No unwinding may cross the JNI boundary.
     unsafe { abort() }
 }
-#[cfg(not(test))]
+#[cfg(all(not(test), any(target_os = "android", target_os = "linux")))]
 #[link(name = "c")]
 extern "C" { fn abort() -> !; }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
