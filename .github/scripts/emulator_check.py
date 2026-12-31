@@ -5,6 +5,7 @@ The TV below answers the same UPnP calls as a real one, so this covers what unit
 start-up of the shrunk build, permissions, casting, queue, resume, and recovery.
 """
 import http.client
+from rust_range_benchmark import stable_apk, compare_http, verify_reference_version
 from reliability import assert_quit, capture_layout, cold_start_baseline, record
 import os
 import re
@@ -174,28 +175,49 @@ def starts():
     see("Nothing chosen yet")
 
 
-def casts():
+def casts(require_native=True):
     """a file and its subtitles reach the TV, whatever Range the TV sends"""
     become_root()
     shell(f"mkdir -p {FILES}")
     for name, size in (("one.mp4", 300_000), ("two.mp4", 5_000)):
-        shell(f"head -c {size} /dev/urandom > {FILES}/{name}")
+        fixture = os.path.join(OUT, "..", "fixture-" + name)
+        with open(fixture, "wb") as f:
+            f.write(bytes((i * 73 + 5) % 256 for i in range(size)))
+        adb("push", fixture, f"{FILES}/{name}")
     shell(f"printf '1\\n00:00:01,000 --> 00:00:02,000\\nD\\351j\\340 vu\\n' > {FILES}/s.srt")
     shell(f"chown -R $(stat -c %u:%g /data/data/{PACKAGE}) {FILES}; restorecon -R {FILES}", check=False)
     cast("one.mp4", "two.mp4")
     see("Playing on PretendTV")
     see("1 of 2")
     screenshot("5-casting")
-    status, headers, body = fetch()
-    if (status, len(body)) != (200, 300_000):
-        raise CheckFailed(f"full file: {status}, {len(body)} bytes")
-    status, headers, body = fetch({"Range": "bytes=299990-"})
-    if (status, len(body), headers.get("Content-Range")) != (206, 10, "bytes 299990-299999/300000"):
-        raise CheckFailed(f"range: {status} {headers}")
-    status, _, _ = fetch({"Range": "bytes=99999999999999999999999-"})
-    if status != 416:
-        raise CheckFailed(f"absurd range: {status}")
-    ok("file served whole, in part, and an absurd Range is refused")
+    status, headers, full = fetch()
+    if (status, len(full)) != (200, 300_000):
+        raise CheckFailed(f"full file: {status}, {len(full)} bytes")
+    for header, start, end in (("bytes=299990-", 299990, 299999),
+                               ("bytes=-10", 299990, 299999),
+                               ("BYTES = 10 - 19", 10, 19),
+                               ("bytes=299990-99999999999999999999999", 299990, 299999)):
+        status, headers, body = fetch({"Range": header})
+        if (status, headers.get("Content-Range"), body) != (
+                206, f"bytes {start}-{end}/300000", full[start:end + 1]):
+            raise CheckFailed(f"incorrect range response {header}: {status}, {headers}")
+    for header in ("bytes=99999999999999999999999-", "bytes=-0", "bytes=5-4"):
+        status, headers, body = fetch({"Range": header})
+        if (status, headers.get("Content-Range"), body) != (416, "bytes */300000", b""):
+            raise CheckFailed(f"invalid range response {header}: {status}, {headers}")
+    for header in ("items=0-5", "bytes=1-2,3-4", "bytes=-"):
+        status, _, body = fetch({"Range": header})
+        if (status, body) != (200, full):
+            raise CheckFailed(f"malformed range no longer ignored: {header}, {status}")
+    if require_native and "native range parser used" not in adb("logcat", "-d", "-s", "RustHttpRange:I", "*:S"):
+        raise CheckFailed("release build did not execute the Rust native range parser")
+    ok("file served whole and in part, invalid ranges refused")
+    url = urllib.parse.urlparse(tv.uri)
+    # Reuse the established adb forward from fetch(), now with a measured identical workload.
+    compare_http(shell, OUT, PACKAGE, 18200, url.path, {}, full,
+                 "candidate" if require_native else "stable")
+    if require_native:
+        ok("actual Rust JNI range parsing verified")
     subtitle = re.search(r"<sec:CaptionInfoEx[^>]*>(.*?)<", tv.metadata).group(1)
     media, tv.uri = tv.uri, subtitle
     _, _, body = fetch()
@@ -204,6 +226,23 @@ def casts():
         raise CheckFailed(f"subtitles are not UTF-8: {body!r}")
     ok("old Windows subtitles arrive as UTF-8")
     alive(PACKAGE)
+
+
+def stable_reference():
+    """Install and actually start the published signed stable; run the same HTTP workload."""
+    apk = stable_apk("PixelCast", sys.argv[1], OUT)
+    install(apk, PACKAGE)
+    verify_reference_version(shell, PACKAGE, OUT)
+    for permission in ("POST_NOTIFICATIONS", "ACCESS_LOCAL_NETWORK"):
+        shell(f"pm grant {PACKAGE} android.permission.{permission}", check=False)
+    launch(PACKAGE, ".MainActivity")
+    see("Nothing chosen yet")
+    casts(require_native=False)
+    tap("Quit", last=True)
+    assert_quit(shell, PACKAGE, ("CastService", "SubtitleService"),
+                extra=lambda: not awake() and tv.state == "STOPPED")
+    ok("published signed stable started and served synthetic media")
+    launch(PACKAGE, ".MainActivity")
 
 
 def plays_from(position):
@@ -499,4 +538,4 @@ def quits():
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", 8200), Control)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    run(PACKAGE, [starts, casts, moves_on, resumes, recovers, rests, says_it_ended, listens, looks], final_check=quits)
+    run(PACKAGE, [stable_reference, starts, casts, moves_on, resumes, recovers, rests, says_it_ended, listens, looks], final_check=quits)

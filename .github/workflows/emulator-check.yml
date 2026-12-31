@@ -23,6 +23,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-rust
       - name: Build the release APK and sign it with a throwaway key
         env:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
@@ -65,9 +66,12 @@ jobs:
           if [ $ready = 0 ]; then tail -60 "$RUNNER_TEMP/emulator.log"; df -h "$HOME"; exit 1; fi
           "$SDK/platform-tools/adb" shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; input keyevent 82"
       - name: Test reliability helpers
-        run: python3 -m unittest discover -s .github/scripts -p test_reliability.py
+        run: |
+          python3 -m unittest discover -s .github/scripts -p test_reliability.py
+          python3 -m unittest discover -s .github/scripts -p test_rust_range_benchmark.py
       - name: Use the app
         env:
+          GH_TOKEN: ${{ github.token }}
           CHECK_OUT: ${{ runner.temp }}/emulator-out
         run: |
           command -v ffmpeg >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg; }

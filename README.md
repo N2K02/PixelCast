@@ -99,3 +99,21 @@ Android DLNA/UPnP media casting app for sending local videos and music from a ph
 - **Source code and issue reporting:** [PixelCast repository](https://github.com/N2K02/PixelCast)
 
 The APK is distributed through GitHub Releases. If no release is available, check the repository's Releases page for future published builds. Google indexing is not guaranteed; this section provides clear crawlable links for visitors and search engines.
+
+### Native HTTP Range parser
+
+The local media server interprets bounded ASCII byte-range requests using a small Rust/JNI
+library (no Rust allocator or standard-library payload), retaining the Kotlin parser for unsupported native ABIs, missing libraries and unusual
+Unicode input. The app's existing file IO, connection lifecycle, authentication (where applicable)
+and Android network permission handling remain in Kotlin. This does not change the HTTP behavior
+or claim improved transfer speed. Native and Kotlin results must agree; CI measures parser timing
+with JNI overhead. Emulator comparison records actual same-fixture HTTP latency/throughput,
+app CPU ticks and PSS, and signed stable versus minified candidate compressed APK sizes.
+
+Build prerequisites: Rustup with Rust 1.101.0, its aarch64-linux-android,
+armv7-linux-androideabi and x86_64-linux-android targets, Python 3, and Android NDK
+28.2.13676358 (set ANDROID_HOME or ANDROID_SDK_ROOT). The Gradle build generates
+the native libraries from locked Rust dependencies; ELF load segments must be 16 KiB aligned.
+Run cargo test --locked in rust/http-range for Rust unit/property tests. The existing
+Gradle testDebugUnitTest task also builds native host JNI and requires parity through the actual
+Kotlin/Rust boundary. Release emulator tests require a native parsing marker from a real HTTP request.
