@@ -57,8 +57,8 @@ android {
 }
 
 // Exact independently verified optional ARNE LAN artifact and Linux-only test fixture.
-val networkCoreVersion = "0.1.0-exp-306c8ac99a78"
-val networkCoreChecksum = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
+val networkCoreChecksum = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
 val arneLanVersion = "0.1.0-exp-c4bc3bba1919"
 val arneLanAarSha256 = "9d1a26b69d64b9d28d52b8d75e6a9c1be2017103bcea3142f2b18afd73e76e1d"
 val arneLanHostSha256 = "4ea4bde86a8f27167375e42f8b8abb29651fe844fdd57d261a3c6f2ed838205b"
@@ -81,7 +81,7 @@ dependencies {
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-    implementation("dev.n2k02:updater:0.1.0-exp-15094e780544")
+    implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
     implementation("dev.n2k02:networkcore-lan:$arneLanVersion")
     add(arneLanHostFixture.name, "dev.n2k02:networkcore-lan-host-linux-x86_64:$arneLanVersion@jar")
     testImplementation("junit:junit:4.13.2")
@@ -105,7 +105,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // This immutable prerelease is based on the compact 0.1.54 line.
-            if (version == "0.1.0-exp-15094e780544") return@forEach
+            if (version == "0.1.0-exp-a75ac468a5bf") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -139,7 +139,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-15094e780544", "networkcore-lan" to arneLanVersion).forEach { (artifact, version) ->
+            mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf", "networkcore-lan" to arneLanVersion).forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
@@ -155,7 +155,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
                     val parent = edge.from.moduleVersion
                     val selected = edge.selected.moduleVersion
                     parent?.group == "dev.n2k02" && parent.name == "updater" &&
-                        parent.version == "0.1.0-exp-15094e780544" &&
+                        parent.version == "0.1.0-exp-a75ac468a5bf" &&
                         selected?.group == "dev.n2k02" && selected.name == "networkcore" &&
                         selected.version == networkCoreVersion
                 }) { "$name missing exact updater -> NetworkCore runtime dependency" }
@@ -261,8 +261,8 @@ val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdate
     group = "verification"
     doLast {
         val expected = mapOf(
-            "updater:0.1.0-exp-15094e780544" to "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1",
-            "networkcore:0.1.0-exp-306c8ac99a78" to "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+            "updater:0.1.0-exp-a75ac468a5bf" to "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1",
+            "networkcore:0.1.0-exp-0da0bf8b156e" to "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
         )
         expected.forEach { (coordinate, checksum) ->
             val dependency = project.dependencies.create("dev.n2k02:$coordinate@aar")
