@@ -38,7 +38,9 @@ def verify_tree(tree, package):
     assert attr(b,"permission").startswith('"'+PROTECTION+'"'), "provider not protected"
     for key,expected in (("enabled",True),("exported",True),("multiprocess",False)):
         raw=attr(b,key)
-        if not (raw.startswith('"' + str(expected).lower()+'"') or raw.endswith("0xffffffff" if expected else "0x0")):
+        bool_hex = re.search(r"0x([0-9a-fA-F]+)$", raw)
+        numeric_ok = bool_hex is not None and int(bool_hex.group(1),16) in ((1,0xffffffff) if expected else (0,))
+        if not (raw.startswith('"' + str(expected).lower()+'"') or numeric_ok):
             raise ValueError(f"bad provider flag {key}: {raw}")
     print("APK contains exactly one protected, single-process official Shizuku provider")
 

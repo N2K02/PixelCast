@@ -16,7 +16,7 @@ import java.util.List;
 /** Actual installed minified target app, no Shizuku grant or real media. */
 public final class UpdateProbe extends Instrumentation {
     private Object gate;
-    private Method idle, reserve, reserved, dispatch;
+    private Method idle, reserve, reserved, dispatch, manualIdle;
     private Context context;
     private String pkg;
 
@@ -46,6 +46,7 @@ public final class UpdateProbe extends Instrumentation {
             reserve = cls.getMethod("reserveIdle");
             reserved = cls.getMethod("reservedIdle",AutoCloseable.class);
             dispatch = cls.getMethod("dispatch",Context.class,Intent.class,boolean.class);
+            manualIdle = cls.getMethod("manualIdle");
             ProviderInfo[] providers = context.getPackageManager().getPackageInfo(pkg,PackageManager.GET_PROVIDERS).providers;
             int shizuku = 0;
             if (providers != null) for (ProviderInfo p : providers) if (p.name.equals("rikka.shizuku.ShizukuProvider")) shizuku++;
@@ -66,8 +67,11 @@ public final class UpdateProbe extends Instrumentation {
             Activity active = startMain();
             SystemClock.sleep(1000);
             require(!idleNow() && lease() == null,"Actual Activity did not block automatic install");
-            finishMain(active);
-            waitIdle();
+            // Let initial discovery/language work finish, but leave the actual
+            // Activity visible for Android's foreground-service start rules.
+            long workEnd = SystemClock.elapsedRealtime()+45000;
+            while (!(Boolean)manualIdle.invoke(gate) && SystemClock.elapsedRealtime()<workEnd) SystemClock.sleep(100);
+            require((Boolean)manualIdle.invoke(gate),"Initial work did not settle");
 
             // Production dispatch into a real non-exported service. Media is
             // the synthetic document selected by the preceding release fixture.
@@ -86,10 +90,14 @@ public final class UpdateProbe extends Instrumentation {
                     .putStringArrayListExtra("titles",titles)
                     .putExtra("controlUrl","http://127.0.0.1:9/control").putExtra("tvName","Synthetic unavailable TV");
             }
-            require((Boolean)dispatch.invoke(gate,context,service,true),"Real service dispatch failed");
-            require(!idleNow() && lease() == null,"Pending service start had an idle race");
+            require((Boolean)dispatch.invoke(gate,active,service,true),"Real service dispatch failed");
+            // manualIdle excludes the Activity ticket, proving pending work is
+            // independently admitted before the asynchronous service starts.
+            require(!(Boolean)manualIdle.invoke(gate) && lease() == null,"Pending service start had an idle race");
             SystemClock.sleep(3000);
-            require(!idleNow() && lease() == null,"Actual service/room admission did not block install");
+            finishMain(active);
+            SystemClock.sleep(600);
+            require(!idleNow() && !(Boolean)manualIdle.invoke(gate) && lease() == null,"Actual service/room admission did not block install");
             context.stopService(service);
             waitIdle();
             AutoCloseable last = lease();
