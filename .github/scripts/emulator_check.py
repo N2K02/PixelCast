@@ -205,14 +205,21 @@ def starts():
     try:
         time.sleep(4)
         shell("input swipe 540 500 540 1700 300")
-        see("New update available", 45)
-        see("Download update", 30)
+        # A public metadata check may be offline/rate-limited. Verify the
+        # real Idle or Available status surface with its actual primary action
+        # rather than claiming the network fetch succeeded.
+        wait_for("visible update status and primary action", lambda:
+            "New update available" in texts() or "Check for updates" in texts(), timeout=45)
+        available = "New update available" in texts()
+        hero_label, cta_label = ("New update available","Download update") if available else ("Check for updates","Check for updates")
+        see(cta_label, 30)
         capture_layout(adb, shell, PACKAGE, OUT, "4-dark-updates",
-                       ["New update available", "Download update", "Installed"], ("About & updates", "PixelCast"))
+                       [hero_label, cta_label, "Installed"], ("About & updates", "PixelCast"))
         role = "system_primary_dark" if sdk() >= 34 else "system_accent1_200"
         primary = parse_argb(shell(f"cmd overlay lookup android android:color/{role}"))
         evidence = updater_hero_frame(adb("exec-out", "screencap", binary=True),
-                                      shell("cat /sdcard/reliability.xml"), PACKAGE, primary)
+                                      shell("cat /sdcard/reliability.xml"), PACKAGE, primary, hero_label, cta_label)
+        evidence["phase"] = "available" if available else "idle"
         record(OUT, "4-dark-updates-neutral-hero", evidence)
         ok(f"Actual neutral updater hero and system primary CTA verified: {evidence}")
     finally:

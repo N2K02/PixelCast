@@ -50,7 +50,7 @@ def neutral_frame(raw):
     return evidence
 
 
-def updater_hero_frame(raw, xml, package, primary):
+def updater_hero_frame(raw, xml, package, primary, hero_label="New update available", cta_label="Download update"):
     """Target actual status-card heading and primary Download control, not whole-screen averages."""
     if len(raw)<12:
         raise AssertionError("Invalid raw framebuffer")
@@ -61,7 +61,7 @@ def updater_hero_frame(raw, xml, package, primary):
     offset=len(raw)-w*h*channels
     if offset not in (12,16):raise AssertionError("Invalid framebuffer length")
     root=ET.fromstring(xml[xml.index("<"):])
-    def rect(label):
+    def rects(label):
         bounds=set()
         for node in root.iter("node"):
             if node.get("package")!=package or label not in (node.get("text"),node.get("content-desc")):continue
@@ -69,24 +69,35 @@ def updater_hero_frame(raw, xml, package, primary):
             if m:
                 a,b,c,d=map(int,m.groups())
                 if 0<=a<c<=w and 0<=b<d<=h:bounds.add((a,b,c,d))
-        if len(bounds)!=1:raise AssertionError(f"Expected actual {label!r} control, found {bounds}")
-        return bounds.pop()
+        return sorted(bounds,key=lambda item:(item[1],item[0]))
+    if hero_label == cta_label:
+        # Idle uses the same exact label for status heading and the primary
+        # Check button. Their actual distinct, ordered bounds disambiguate.
+        both=rects(hero_label)
+        if len(both)!=2 or both[0][3]>=both[1][1]:
+            raise AssertionError(f"Expected two separate Idle status/CTA anchors: {both}")
+        hero_rect,cta_rect=both
+    else:
+        hero_matches,cta_matches=rects(hero_label),rects(cta_label)
+        if len(hero_matches)!=1 or len(cta_matches)!=1 or hero_matches[0][3]>=cta_matches[0][1]:
+            raise AssertionError(f"Expected separate actual status/CTA anchors: {hero_matches}, {cta_matches}")
+        hero_rect,cta_rect=hero_matches[0],cta_matches[0]
     def samples(x0,y0,x1,y1):
         for y in range(max(0,y0),min(h,y1),2):
             for x in range(max(0,x0),min(w,x1),2):
                 i=offset+(y*w+x)*channels
                 yield raw[i:i+3]
-    a,b,c,d=rect("New update available")
+    a,b,c,d=hero_rect
     height=d-b
     hero=Counter(nearest_dark_role(px) for px in samples(int(w*.16),b-height//5,int(w*.84),d+height//3))
     total=sum(hero.values())
     if total==0 or hero[37]/total<0.58:
         raise AssertionError(f"Actual update hero must use neutral surfaceContainerHigh #252525: {hero}")
-    a,b,c,d=rect("Download update")
+    a,b,c,d=cta_rect
     height=d-b
     cta=Counter(samples(a,b-height//6,c,d+height//6))
     matches=sum(count for px,count in cta.items() if all(abs(x-y)<=2 for x,y in zip(px,primary)))
-    if matches<12:raise AssertionError("Actual Download update control did not use system primary")
+    if matches<12:raise AssertionError("Actual primary update action did not use system primary")
     return {"hero_neutral_high_fraction":round(hero[37]/total,3),"cta_primary_samples":matches}
 
 def self_test():
@@ -116,6 +127,8 @@ def self_test():
     xml='<hierarchy><node package="com.example" text="New update available" bounds="[35,80][120,106]"/><node package="com.example" text="Download update" bounds="[90,170][145,190]"/></hierarchy>'
     evidence=updater_hero_frame(bytes(raw),xml,"com.example",accent)
     assert evidence["hero_neutral_high_fraction"] == 1 and evidence["cta_primary_samples"]>12
+    idle_xml=xml.replace("New update available","Check for updates").replace("Download update","Check for updates")
+    assert updater_hero_frame(bytes(raw),idle_xml,"com.example",accent,"Check for updates","Check for updates")==evidence
     for bad, color in ((bytes(raw).replace(bytes((37,37,37,255)),bytes((30,45,80,255))),accent),(bytes(raw),(180,80,80))):
         try:updater_hero_frame(bad,xml,"com.example",color)
         except AssertionError:continue
