@@ -6,6 +6,6 @@
         <item name="android:navigationBarColor">#202020</item>
         <item name="android:colorAccent">#DCDCDC</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <!-- Dark platform parent supplies light nav icons, including API 26. -->
     </style>
 </resources>

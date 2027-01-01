@@ -29,7 +29,9 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertEqual(roles["android:navigationBarColor"], "#202020")
         self.assertEqual(roles["android:colorAccent"], "#DCDCDC")
         self.assertEqual(roles["android:windowLightStatusBar"], "false")
-        self.assertEqual(roles["android:windowLightNavigationBar"], "false")
+        # The dark parent defaults to light navigation icons. API 26 must not
+        # reference the API 27-only windowLightNavigationBar attribute.
+        self.assertNotIn("android:windowLightNavigationBar", roles)
 
     def test_token_free_source(self):
         for p in (ROOT / '.github/workflows').glob('*.yml'):
