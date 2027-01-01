@@ -26,12 +26,59 @@ class SpeechPcmHostTest {
 
     @Test fun unsupportedUsesIdenticalManagedPath() {
         val input = ShortArray(4096) { (it * 771).toShort() }
-        for ((rate,channels) in listOf(8000 to 1, 44100 to 2, 48000 to 9, 112000 to 2)) {
+        for ((rate,channels) in listOf(4000 to 1, 200000 to 2, 48000 to 9)) {
             val old = OriginalSpeechAudio(rate, channels)
             val candidate = SpeechAudio(rate, channels)
             repeat(10) { assertArrayEquals(old.convert(input), candidate.convert(input)) }
             assertFalse(candidate.usedNative)
         }
+    }
+
+    @Test fun fractionalRatesMatchOriginalAcrossRandomChunksAndPhase() {
+        val random = Random(71825)
+        val required = System.getProperty("speech.native", "true").toBoolean()
+        for (rate in listOf(8000, 11025, 22050, 24000, 44100, 88200, 112000, 176400, 192000)) {
+            for (channels in listOf(1,2,6,8)) {
+                val old = OriginalSpeechAudio(rate, channels)
+                val native = SpeechAudio(rate, channels)
+                val managed = SpeechAudio(rate, channels, nativeEnabled = false)
+                repeat(140) {
+                    val count = random.nextInt(0, 401) * channels
+                    val input = ShortArray(count + channels) { random.nextInt(-32768,32768).toShort() }
+                    val expected = old.convert(input,count)
+                    assertArrayEquals("rate="+rate+" channels="+channels+" chunk="+it,expected,native.convert(input,count))
+                    assertArrayEquals(expected,managed.convert(input,count))
+                }
+                assertEquals(required,native.usedFractionalNative)
+                assertFalse(managed.usedFractionalNative)
+            }
+        }
+    }
+
+    @Test fun malformedFractionalMetadataAndAliasesAreRejected() {
+        if (!System.getProperty("speech.native", "true").toBoolean()) return
+        val method = SpeechPcm::class.java.getDeclaredMethod("fractionalNative", ShortArray::class.java,
+            Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+            Double::class.javaPrimitiveType, FloatArray::class.java, ShortArray::class.java,
+            FloatArray::class.java, LongArray::class.java).apply { isAccessible = true }
+        val input = shortArrayOf(0,100,200,300)
+        val out = ShortArray(9) { 77 }
+        val next = FloatArray(16) { 88f }
+        val state = longArrayOf(9,9,9)
+        fun call(rate:Int=8000,phase:Double=0.0,carry:FloatArray=floatArrayOf(),output:ShortArray=out) =
+            method.invoke(null,input,4,1,rate,phase,carry,output,next,state) as Boolean
+        assertFalse(call(7999))
+        assertFalse(call(phase=Double.NaN))
+        assertFalse(call(phase=1.0))
+        assertFalse(call(carry=floatArrayOf(Float.NaN)))
+        assertFalse(call(output=input))
+        assertArrayEquals(ShortArray(9) {77},out)
+        assertArrayEquals(longArrayOf(9,9,9),state)
+        assertTrue(call())
+        assertArrayEquals(shortArrayOf(0,50,100,150,200),out.copyOf(5))
+        assertEquals(5L,state[0])
+        assertEquals(2L,state[1])
+        assertEquals(0.5,Double.fromBits(state[2]),0.0)
     }
 
     @Test fun cancellationDuringGapAndOverflowFailCleanly() {

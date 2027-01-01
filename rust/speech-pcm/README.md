@@ -17,3 +17,13 @@ The Kotlin side retains the stable sort and Unicode capitalization/wrapping;
 no recognized text crosses this JNI call. Non-finite, malformed or oversized
 metadata and unavailable native code fall back to the old implementation.
 The same actual subtitle emulator smoke requires the native segmentation marker.
+
+The general-rate native path handles 8–192 kHz sources with up to eight channels,
+including 44.1 kHz and fractional upsampling. Its f64 phase, weighted averaging
+or linear interpolation, f32 mono values, rounding, and short carry preserve the
+former managed converter across chunk boundaries. Integer-rate native behavior
+remains separate and unchanged. Checked primitive JNI buffers are bounded;
+invalid or unavailable native results never publish a new phase and instead
+use the old Kotlin path. Synthetic release smoke runs both 48 and 44.1 kHz
+speech through actual subtitle recognition. The native path reduces Java
+allocation in host tests; CPU and device battery gains are not assumed.

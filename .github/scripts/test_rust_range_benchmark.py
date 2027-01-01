@@ -86,6 +86,7 @@ class RustRangeBenchmarkTest(unittest.TestCase):
             import emulator_check as check
         events = []
         provide_segmentation_marker = True
+        provide_fractional_marker = True
         def shell(command, **kwargs):
             events.append(("shell", command))
             if command.startswith("cat "):
@@ -95,7 +96,8 @@ class RustRangeBenchmarkTest(unittest.TestCase):
             events.append(("adb", args))
             if args[:2] == ("logcat", "-d") and "SpeechPcm:I" in args:
                 return ("actual Rust integer PCM resampler used" +
-                        ("\nactual Rust subtitle segmentation used" if provide_segmentation_marker else ""))
+                        ("\nactual Rust subtitle segmentation used" if provide_segmentation_marker else "") +
+                        ("\nactual Rust fractional PCM resampler used" if provide_fractional_marker else ""))
             return ""
         def label(actual_shell, package, paths):
             self.assertIs(actual_shell, shell)
@@ -111,9 +113,13 @@ class RustRangeBenchmarkTest(unittest.TestCase):
             provide_segmentation_marker = False
             with self.assertRaisesRegex(check.CheckFailed, "did not execute Rust subtitle segmentation"):
                 check.listens()
+            provide_segmentation_marker = True
+            provide_fractional_marker = False
+            with self.assertRaisesRegex(check.CheckFailed, "did not execute Rust fractional PCM"):
+                check.listens()
         for name, write_kind, write_fragment in (
                 ("talk.mp4", "adb", f"{check.FILES}/talk.mp4"),
-                ("again.mp4", "shell", f"cp {check.FILES}/talk.mp4 {check.FILES}/again.mp4")):
+                ("again.mp4", "adb", f"{check.FILES}/again.mp4")):
             path = f"{check.FILES}/{name}"
             written = next(i for i, (kind, value) in enumerate(events)
                            if kind == write_kind and write_fragment in value)

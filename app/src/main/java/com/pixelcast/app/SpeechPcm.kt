@@ -14,6 +14,36 @@ internal object SpeechPcm {
         carry: FloatArray, output: ShortArray, next: FloatArray
     ): Boolean
 
+    data class FractionalBlock(val output: ShortArray, val carry: FloatArray, val phase: Double)
+    @Volatile private var fractionalAvailable = available
+
+    @JvmStatic private external fun fractionalNative(samples: ShortArray, count: Int, channels: Int,
+        sourceRate: Int, phase: Double, carry: FloatArray, output: ShortArray, next: FloatArray, state: LongArray): Boolean
+
+    /** Bounded general rates; publish the new phase/carry only on a checked result. */
+    fun fractional(samples: ShortArray, count: Int, channels: Int, sourceRate: Int,
+                   phase: Double, carry: FloatArray): FractionalBlock? {
+        if (!fractionalAvailable || channels !in 1..8 || sourceRate !in 8000..192000 ||
+            samples.size > 262144 || count !in 0..samples.size || count % channels != 0 ||
+            carry.size > 16 || !phase.isFinite() || phase < 0.0 || phase >= 1.0) return null
+        val total = carry.size + count / channels
+        val output = ShortArray((total / (sourceRate.toDouble() / 16000)).toInt() + 1)
+        val next = FloatArray(16)
+        val state = LongArray(3)
+        return try {
+            if (!fractionalNative(samples, count, channels, sourceRate, phase, carry, output, next, state)) null
+            else {
+                val position = Double.fromBits(state[2])
+                if (state[0] !in 0L..output.size.toLong() || state[1] !in 0L..next.size.toLong() ||
+                    !position.isFinite() || position < 0.0 || position >= 1.0) null
+                else FractionalBlock(output.copyOf(state[0].toInt()), next.copyOf(state[1].toInt()), position)
+            }
+        } catch (_: LinkageError) {
+            fractionalAvailable = false
+            null
+        }
+    }
+
     @JvmStatic private external fun groupNative(words: LongArray, out: IntArray): Int
 
     /** Sorted numeric metadata, no recognized text or native handles. */

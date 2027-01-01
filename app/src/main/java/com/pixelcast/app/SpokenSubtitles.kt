@@ -90,7 +90,7 @@ internal object SpokenSubtitles {
 }
 
 /** Any film sound becomes what the recognizer listens to: one channel, 16,000 samples a second. */
-internal class SpeechAudio(sourceRate: Int, private val channels: Int, private val nativeEnabled: Boolean = true) {
+internal class SpeechAudio(private val sourceRate: Int, private val channels: Int, private val nativeEnabled: Boolean = true) {
     init { require(sourceRate > 0 && channels > 0) }
     private val step = sourceRate.toDouble() / RATE
     /** Source frames not used up yet, and where in them the next output sample starts. */
@@ -101,6 +101,8 @@ internal class SpeechAudio(sourceRate: Int, private val channels: Int, private v
     }
     var usedNative: Boolean = false
         private set
+    var usedFractionalNative: Boolean = false
+        private set
 
     /** [samples] holds whole frames, the channels interleaved. */
     fun convert(samples: ShortArray, count: Int = samples.size): ShortArray {
@@ -109,6 +111,14 @@ internal class SpeechAudio(sourceRate: Int, private val channels: Int, private v
             SpeechPcm.convert(samples, count, channels, integerRatio, waiting)?.let { result ->
                 waiting = result.carry
                 usedNative = true
+                return result.output
+            }
+        }
+        if (nativeEnabled && integerRatio == null) {
+            SpeechPcm.fractional(samples, count, channels, sourceRate, position, waiting)?.let { result ->
+                waiting = result.carry
+                position = result.phase
+                usedFractionalNative = true
                 return result.output
             }
         }

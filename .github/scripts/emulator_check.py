@@ -520,11 +520,16 @@ def listens():
         tap("Make subtitles by itself")
         screenshot("12-subtitle-settings")
         back()
-        shell(f"cp {FILES}/talk.mp4 {FILES}/again.mp4")
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", f"{work}/talk.mp4", "-c:v", "copy",
+                        "-c:a", "aac", "-ar", "44100", f"{work}/again.mp4"], check=True)
+        adb("push", f"{work}/again.mp4", f"{FILES}/again.mp4")
         label_app_fixtures(shell, PACKAGE, [f"{FILES}/again.mp4"])
         shell(share.replace("talk.mp4", "again.mp4"))
         see("Subtitles made on this phone", 120)
         wait_for("the work has ended", lambda: "SubtitleService" not in shell(f"dumpsys activity services {PACKAGE}"), 20)
+        if "actual Rust fractional PCM resampler used" not in adb("logcat", "-d", "-s", "SpeechPcm:I", "*:S"):
+            raise CheckFailed("44.1 kHz release recognition did not execute Rust fractional PCM")
+        ok("actual Rust fractional PCM conversion while recognizing offline 44.1 kHz speech verified")
     finally:
         shell("svc wifi enable; svc data enable")
 

@@ -58,6 +58,7 @@ internal class SubtitleMaker(private val context: Context) {
             val info = MediaCodec.BufferInfo()
             var audio: SpeechAudio? = null
             var loggedNative = false
+            var loggedFractional = false
             var float = false
             var channels = 1
             var sent = false
@@ -97,6 +98,10 @@ internal class SubtitleMaker(private val context: Context) {
                         if (!loggedNative && audio.usedNative) {
                             loggedNative = true
                             android.util.Log.i("SpeechPcm", "actual Rust integer PCM resampler used")
+                        }
+                        if (!loggedFractional && audio.usedFractionalNative) {
+                            loggedFractional = true
+                            android.util.Log.i("SpeechPcm", "actual Rust fractional PCM resampler used")
                         }
                         use(info.presentationTimeUs / 1_000, converted)
                         if (durationUs > 0) progress((info.presentationTimeUs.toFloat() / durationUs).coerceIn(0f, 1f))
