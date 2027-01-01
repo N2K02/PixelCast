@@ -116,3 +116,15 @@ Actual host JNI tests use the separately version-pinned, SHA-verified Linux x86_
 The signed minified release emulator must exercise actual native parsing and exact range
 responses, preserving all existing app checks. Comparative CPU, PSS, APK payload and
 HTTP workload metrics are observations, not guaranteed network/battery gains.
+
+### Native direct speech PCM
+The on-device, local subtitle decoder passes its checked MediaCodec PCM byte
+window directly to the existing Rust resampler before releasing the buffer.
+Integer and fractional rates, PCM16 and floating-point samples, aligned and
+unaligned windows, exact carry/phase and Java-compatible rounding remain
+covered by synthetic parity tests. Unsupported layout or unavailable native
+code retains the original managed copy/conversion path. No buffer or media
+data is retained or sent anywhere. Host benchmarks with 256 synthetic 8192
+sample blocks reduced Java allocations roughly 70–73%; measured CPU depends
+on sample format (PCM16 faster, float slower in the host trial), so no claim
+about actual phone battery or overall model inference time.

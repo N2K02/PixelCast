@@ -542,6 +542,9 @@ def listens():
         if "actual Rust fractional PCM resampler used" not in adb("logcat", "-d", "-s", "SpeechPcm:I", "*:S"):
             raise CheckFailed("44.1 kHz release recognition did not execute Rust fractional PCM")
         ok("actual Rust fractional PCM conversion while recognizing offline 44.1 kHz speech verified")
+        if "actual Rust direct PCM buffer used" not in adb("logcat", "-d", "-s", "SpeechPcm:I", "*:S"):
+            raise CheckFailed("real decoder direct PCM path not exercised")
+        ok("actual Rust direct PCM decoder buffer verified")
     finally:
         shell("svc wifi enable; svc data enable")
 

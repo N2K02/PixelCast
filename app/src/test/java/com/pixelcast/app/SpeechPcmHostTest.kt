@@ -2,9 +2,71 @@ package com.pixelcast.app
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.random.Random
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
 class SpeechPcmHostTest {
+    @Test fun directDecoderBuffersMatchManagedAcrossRatesOffsetAndFloat() {
+        val random = Random(2814)
+        val required = System.getProperty("speech.native", "true").toBoolean()
+        for (float in listOf(false, true)) for (rate in listOf(8000, 16000, 24000, 44100, 48000, 96000, 192000))
+            for (channels in listOf(1, 2, 3, 6, 8)) {
+                val candidate = SpeechAudio(rate, channels)
+                val fallback = SpeechAudio(rate, channels, nativeEnabled = false)
+                repeat(35) { block ->
+                    val width = if (float) 4 else 2
+                    val count = random.nextInt(1, 500) * channels
+                    val offset = listOf(0,3,8)[block % 3]
+                    val data = ByteBuffer.allocateDirect(offset + count * width + 11).order(ByteOrder.nativeOrder())
+                    data.position(offset)
+                    repeat(count) { i ->
+                        if (float) data.putFloat(when(i % 19) {
+                            0 -> Float.NaN; 1 -> Float.POSITIVE_INFINITY; 2 -> Float.NEGATIVE_INFINITY
+                            else -> random.nextFloat() * 4f - 2f
+                        }) else data.putShort(random.nextInt(-32768,32768).toShort())
+                    }
+                    data.limit(data.position()); data.position(offset)
+                    val expected = fallback.convert(data, float)
+                    val found = candidate.convert(data, float)
+                    assertArrayEquals("rate=$rate channels=$channels float=$float block=$block", expected, found)
+                    assertEquals(offset, data.position()); assertEquals(offset + count * width, data.limit())
+                }
+                assertEquals(required, candidate.usedDirectNative)
+                assertFalse(fallback.usedDirectNative)
+            }
+    }
+
+    @Test fun malformedDirectAndHeapFallback() {
+        val direct = ByteBuffer.allocateDirect(10).order(ByteOrder.nativeOrder())
+        val heap = ByteBuffer.allocate(10).order(ByteOrder.nativeOrder())
+        val old = SpeechAudio(44100, 1, nativeEnabled = false)
+        val candidate = SpeechAudio(44100, 1)
+        for (buffer in listOf(heap, direct.order(ByteOrder.nativeOrder().let { if (it==ByteOrder.BIG_ENDIAN) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN }))) {
+            assertArrayEquals(old.convert(buffer, false), candidate.convert(buffer, false))
+            assertFalse(candidate.usedDirectNative)
+        }
+        if (!System.getProperty("speech.native", "true").toBoolean()) return
+        val method = SpeechPcm::class.java.getDeclaredMethod("directNative", ByteBuffer::class.java,
+            Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Double::class.javaPrimitiveType,
+            FloatArray::class.java, ShortArray::class.java, FloatArray::class.java, LongArray::class.java)
+            .apply { isAccessible = true }
+        val output = ShortArray(9) { 77 }
+        val next = FloatArray(16)
+        val state = longArrayOf(9, 9, 9)
+        fun call(data: ByteBuffer=direct, offset: Int=0, len: Int=8) =
+            method.invoke(null, data, offset, len, false, 1, 8000, 0.0, floatArrayOf(), output, next, state) as Boolean
+        assertFalse(call(heap))
+        assertFalse(call(offset=-1))
+        assertFalse(call(offset=3))
+        assertFalse(call(len=7))
+        assertFalse(call(len=Int.MAX_VALUE))
+        assertArrayEquals(ShortArray(9) {77}, output)
+        assertArrayEquals(longArrayOf(9,9,9),state)
+        assertTrue(call())
+    }
+
     @Test fun exactIntegerRatiosAcrossChunkBoundaries() {
         val random = Random(13514)
         val expectedNative = System.getProperty("speech.native", "true").toBoolean()

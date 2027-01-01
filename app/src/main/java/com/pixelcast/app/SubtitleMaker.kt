@@ -59,6 +59,7 @@ internal class SubtitleMaker(private val context: Context) {
             var audio: SpeechAudio? = null
             var loggedNative = false
             var loggedFractional = false
+            var loggedDirect = false
             var float = false
             var channels = 1
             var sent = false
@@ -90,11 +91,11 @@ internal class SubtitleMaker(private val context: Context) {
                     if (info.size > 0) {
                         val data = decoder.getOutputBuffer(ready)!!.order(ByteOrder.nativeOrder())
                         data.position(info.offset).limit(info.offset + info.size)
-                        val samples = if (float) {
-                            val f = data.asFloatBuffer()
-                            ShortArray(f.remaining()) { (f.get() * 32_767f).coerceIn(-32_768f, 32_767f).toInt().toShort() }
-                        } else ShortArray(info.size / 2).also { data.asShortBuffer().get(it) }
-                        val converted = audio!!.convert(samples)
+                        val converted = audio!!.convert(data, float)
+                        if (!loggedDirect && audio.usedDirectNative) {
+                            loggedDirect = true
+                            android.util.Log.i("SpeechPcm", "actual Rust direct PCM buffer used")
+                        }
                         if (!loggedNative && audio.usedNative) {
                             loggedNative = true
                             android.util.Log.i("SpeechPcm", "actual Rust integer PCM resampler used")

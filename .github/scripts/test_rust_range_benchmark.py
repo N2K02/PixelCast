@@ -87,6 +87,7 @@ class RustRangeBenchmarkTest(unittest.TestCase):
         events = []
         provide_segmentation_marker = True
         provide_fractional_marker = True
+        provide_direct_marker = True
         def shell(command, **kwargs):
             events.append(("shell", command))
             if command.startswith("cat "):
@@ -97,7 +98,8 @@ class RustRangeBenchmarkTest(unittest.TestCase):
             if args[:2] == ("logcat", "-d") and "SpeechPcm:I" in args:
                 return ("actual Rust integer PCM resampler used" +
                         ("\nactual Rust subtitle segmentation used" if provide_segmentation_marker else "") +
-                        ("\nactual Rust fractional PCM resampler used" if provide_fractional_marker else ""))
+                        ("\nactual Rust fractional PCM resampler used" if provide_fractional_marker else "") +
+                        ("\nactual Rust direct PCM buffer used" if provide_direct_marker else ""))
             return ""
         def label(actual_shell, package, paths):
             self.assertIs(actual_shell, shell)
@@ -125,6 +127,10 @@ class RustRangeBenchmarkTest(unittest.TestCase):
             provide_segmentation_marker = True
             provide_fractional_marker = False
             with self.assertRaisesRegex(check.CheckFailed, "did not execute Rust fractional PCM"):
+                check.listens()
+            provide_fractional_marker = True
+            provide_direct_marker = False
+            with self.assertRaisesRegex(check.CheckFailed, "real decoder direct PCM path not exercised"):
                 check.listens()
         self.assertIn(("layout", "12-subtitle-settings"), events)
         for name, write_kind, write_fragment in (

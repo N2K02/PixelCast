@@ -1,5 +1,8 @@
 package com.pixelcast.app
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
 /** Optional bounded integer-ratio PCM optimization; no native handles or model state. */
 internal object SpeechPcm {
     data class Block(val output: ShortArray, val carry: FloatArray)
@@ -40,6 +43,38 @@ internal object SpeechPcm {
             }
         } catch (_: LinkageError) {
             fractionalAvailable = false
+            null
+        }
+    }
+
+    @Volatile private var directAvailable = available
+    @JvmStatic private external fun directNative(data: ByteBuffer, offset: Int, bytes: Int, float: Boolean,
+        channels: Int, sourceRate: Int, phase: Double, carry: FloatArray,
+        output: ShortArray, next: FloatArray, state: LongArray): Boolean
+
+    /** Borrow the decoder's direct bytes; do not allocate an input ShortArray or retain the buffer. */
+    fun direct(data: ByteBuffer, float: Boolean, channels: Int, sourceRate: Int,
+               phase: Double, carry: FloatArray): FractionalBlock? {
+        val width = if (float) 4 else 2
+        val bytes = data.remaining()
+        if (!directAvailable || !data.isDirect || data.order() != ByteOrder.nativeOrder() ||
+            bytes % width != 0 || bytes / width > 262144 || channels !in 1..8 ||
+            bytes / width % channels != 0 || sourceRate !in 8000..192000 ||
+            carry.size > 16 || !phase.isFinite() || phase < 0.0 || phase >= 1.0) return null
+        val total = carry.size + bytes / width / channels
+        val output = ShortArray((total / (sourceRate.toDouble() / 16000)).toInt() + 1)
+        val next = FloatArray(16)
+        val state = LongArray(3)
+        return try {
+            if (!directNative(data, data.position(), bytes, float, channels, sourceRate, phase, carry, output, next, state)) null
+            else {
+                val pos = Double.fromBits(state[2])
+                if (state[0] !in 0L..output.size.toLong() || state[1] !in 0L..next.size.toLong() ||
+                    !pos.isFinite() || pos < 0.0 || pos >= 1.0) null
+                else FractionalBlock(output.copyOf(state[0].toInt()), next.copyOf(state[1].toInt()), pos)
+            }
+        } catch (_: LinkageError) {
+            directAvailable = false
             null
         }
     }

@@ -1,6 +1,7 @@
 package com.pixelcast.app
 
 import org.json.JSONObject
+import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 
 /** One recognized word and where it was said. */
@@ -103,6 +104,28 @@ internal class SpeechAudio(private val sourceRate: Int, private val channels: In
         private set
     var usedFractionalNative: Boolean = false
         private set
+
+    var usedDirectNative: Boolean = false
+        private set
+
+    /** Called before MediaCodec releases this buffer. It remains unchanged for fallback. */
+    fun convert(data: ByteBuffer, float: Boolean): ShortArray {
+        if (nativeEnabled) SpeechPcm.direct(data, float, channels, sourceRate, position, waiting)?.let { result ->
+            waiting = result.carry
+            position = result.phase
+            usedDirectNative = true
+            if (integerRatio != null) usedNative = true else usedFractionalNative = true
+            return result.output
+        }
+        val samples = if (float) {
+            val f = data.asFloatBuffer()
+            ShortArray(f.remaining()) { (f.get() * 32_767f).coerceIn(-32_768f, 32_767f).toInt().toShort() }
+        } else {
+            val shorts = data.asShortBuffer()
+            ShortArray(shorts.remaining()).also { shorts.get(it) }
+        }
+        return convert(samples)
+    }
 
     /** [samples] holds whole frames, the channels interleaved. */
     fun convert(samples: ShortArray, count: Int = samples.size): ShortArray {
