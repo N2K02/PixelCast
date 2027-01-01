@@ -103,7 +103,16 @@ class RustRangeBenchmarkTest(unittest.TestCase):
             self.assertIs(actual_shell, shell)
             self.assertEqual(package, check.PACKAGE)
             events.append(("label", tuple(paths)))
+        def capture(actual_adb, actual_shell, package, out, name, expected, header=None):
+            self.assertIs(actual_adb, adb)
+            self.assertIs(actual_shell, shell)
+            self.assertEqual(package, check.PACKAGE)
+            self.assertEqual(name, "12-subtitle-settings")
+            self.assertEqual(header, ("Settings", "PixelCast"))
+            self.assertTrue({"Subtitles", "Make subtitles by itself", "Downloaded language", "Remove"}.issubset(expected))
+            events.append(("layout", name))
         with patch.multiple(check, shell=shell, adb=adb, label_app_fixtures=label,
+                            capture_layout=capture,
                             tap=lambda *a, **k: None, see=lambda *a, **k: None,
                             screenshot=lambda *a, **k: None, back=lambda: None,
                             wait_for=lambda *a, **k: True, ok=lambda *a, **k: None), \
@@ -117,6 +126,7 @@ class RustRangeBenchmarkTest(unittest.TestCase):
             provide_fractional_marker = False
             with self.assertRaisesRegex(check.CheckFailed, "did not execute Rust fractional PCM"):
                 check.listens()
+        self.assertIn(("layout", "12-subtitle-settings"), events)
         for name, write_kind, write_fragment in (
                 ("talk.mp4", "adb", f"{check.FILES}/talk.mp4"),
                 ("again.mp4", "adb", f"{check.FILES}/again.mp4")):
