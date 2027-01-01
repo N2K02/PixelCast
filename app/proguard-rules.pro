@@ -12,3 +12,5 @@
 
 # Preserve the private JNI entry point in the minified release.
 -keep class com.pixelcast.app.SpeechPcm { native <methods>; }
+
+-keep class com.pixelcast.app.CastNative { native <methods>; }

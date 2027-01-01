@@ -7,11 +7,15 @@ package com.pixelcast.app
  * lets the phone sleep, and nobody looks at the app, twice a minute is enough.
  */
 internal object CastPollingPolicy {
-    fun delaySeconds(active: Boolean, playing: Boolean, resting: Boolean = false, watched: Boolean = false): Long? = when {
+    fun delaySeconds(active: Boolean, playing: Boolean, resting: Boolean = false, watched: Boolean = false): Long? {
+        val flags = (if (active) 1 else 0) or (if (playing) 2 else 0) or (if (resting) 4 else 0) or (if (watched) 8 else 0)
+        CastNative.policy(0, flags = flags)?.let { return it.takeIf { delay -> delay >= 0L } }
+        return when {
         !active -> null
         playing -> 1L
         resting && !watched -> 30L
         else -> 5L
+        }
     }
 }
 

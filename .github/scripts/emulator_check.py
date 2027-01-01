@@ -569,6 +569,11 @@ def quits():
     tap("Quit", last=True)
     assert_quit(shell, PACKAGE, ("CastService", "SubtitleService"),
                 extra=lambda: not awake() and tv.state == "STOPPED")
+    markers = adb("logcat", "-d", "-s", "CastNative:I", "*:S")
+    for marker in ("Rust TV session reducer used", "Rust paused rest reducer used", "Rust UPnP response parser used"):
+        if marker not in markers:
+            raise CheckFailed(f"Actual signed cast state path not exercised: {marker}")
+        ok(marker)
 
 
 if __name__ == "__main__":

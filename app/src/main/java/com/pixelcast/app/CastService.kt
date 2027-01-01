@@ -170,6 +170,9 @@ class CastService : Service() {
     private var volumeDirty = false   // a new volume is waiting to be sent
     private var holdVolumeUntil = 0L  // ignore stale volume reads right after a change
     private var polls = 0
+    private var loggedCastReducer = false
+    private var loggedRestReducer = false
+    private var loggedSoapNative = false
 
     private var shownMeta: Triple<String, String, Long>? = null
     private var shownNotification: List<Any>? = null
@@ -585,6 +588,10 @@ class CastService : Service() {
         try {
             val (state, pos, dur) = TvMoment.read(t::positionInfo, t::transportState)
             val reached = currentPosition()
+            if (!loggedSoapNative && CastNative.soapUsed) {
+                loggedSoapNative = true
+                Log.i("CastNative", "Rust UPnP response parser used")
+            }
             failures = 0
             if (error) {
                 error = false
@@ -592,8 +599,13 @@ class CastService : Service() {
             }
             if (dur != null && dur > 0) durationMs = dur
             var newMessage: String? = null
-            when (state) {
-                "PLAYING" -> {
+            val action = CastNative.poll(state, started, ended, queue.hasNext, reached, durationMs, pos != null)
+            if (!loggedCastReducer && CastNative.pollUsed) {
+                loggedCastReducer = true
+                Log.i("CastNative", "Rust TV session reducer used")
+            }
+            when (action) {
+                CastNative.PLAYING -> {
                     // Also started again with the TV remote, after a stop or a long pause.
                     if (ended) cancelIdleStop()
                     holdLocks()
@@ -602,20 +614,20 @@ class CastService : Service() {
                     newMessage = if (continueAt > 0) continueFromSavedPlace(t) else null
                     if (newMessage == null) newMessage = "Playing on $tvName"
                 }
-                "PAUSED_PLAYBACK" -> {
+                CastNative.PAUSED -> {
                     playing = false; newMessage = PausedRest.PAUSED
                     if (pos != null) markPosition(pos)
                 }
-                "STOPPED", "NO_MEDIA_PRESENT" -> if (started && !ended) {
+                CastNative.STOPPED, CastNative.NEXT, CastNative.FINISHED -> {
                     markPosition(reached)
                     rememberPosition()
                     playing = false
-                    if (!ResumePolicy.finished(reached, durationMs)) {
+                    if (action == CastNative.STOPPED) {
                         // Someone pressed Stop on the TV remote: Play goes on from there.
                         continueAt = reached
                         continueAttempts = 0
                         newMessage = "Stopped on the TV"
-                    } else if (queue.hasNext) {
+                    } else if (action == CastNative.NEXT) {
                         queue = queue.skipTo(queue.index + 1)
                         loadCurrent()
                         return
@@ -626,14 +638,16 @@ class CastService : Service() {
                     rest.restNow { releaseLocks() }
                     stopLater(STOP_AFTER_FINISH_MIN)
                 }
-                else -> if (pos != null && !ended) markPosition(pos)
+                CastNative.POSITION_ONLY -> if (pos != null) markPosition(pos)
+                else -> Unit
             }
             // Preserve TV volume sync even while transport polling is slowed.
             if (++polls % VOLUME_POLL_EVERY == 0 || !playing) pollVolume()
             if (playing && polls % SAVE_POSITION_EVERY == 0) rememberPosition()
             update(newMessage.takeIf { ended || SystemClock.elapsedRealtime() >= refusalUntil })
         } catch (e: Exception) {
-            if (++failures == 5) {
+            failures++
+            if (CastNative.policy(8, failures.toLong())?.let { it == 1L } ?: (failures == 5)) {
                 fail("Lost connection to $tvName")
                 stopLater(STOP_AFTER_FAILURE_MIN)
             }
@@ -658,6 +672,10 @@ class CastService : Service() {
             releaseLocks()
         }
         if (!rests) return
+        if (!loggedRestReducer && CastNative.restUsed) {
+            loggedRestReducer = true
+            Log.i("CastNative", "Rust paused rest reducer used")
+        }
         AppLog.add("CAST", "CAST_RESTING")
         update(null)
     }

@@ -7,7 +7,7 @@ package com.pixelcast.app
  * under one lock with the decision: otherwise the TV could wake the phone between "it may sleep"
  * and the release, and the release would then take away what the TV just asked for.
  */
-internal class PausedRest {
+internal class PausedRest(private val nativeEnabled: Boolean = true) {
     private var restAt: Long? = null
     @Volatile private var readAt: Long? = null
 
@@ -23,17 +23,26 @@ internal class PausedRest {
             return false
         }
         if (resting) return false
-        val due = restAt ?: (now + AFTER_MS).also { restAt = it }
-        if (now < due) return false
+        val decision = CastNative.policy(4, now, restAt ?: -1L, nativeEnabled = nativeEnabled)
+        if (decision != null) {
+            if (decision >= 0L) { restAt = decision; return false }
+            if (decision != -4L) return false
+        } else {
+            val due = restAt ?: (now + AFTER_MS).also { restAt = it }
+            if (now < due) return false
+        }
         // First resting, then the last read: the TV does it the other way round, so one of the two notices.
         resting = true
-        readAt?.let {
-            if (now - it < JUST_READ_MS) {
-                // It was probably started again with the remote, after this look asked what it does.
-                resting = false
-                restAt = now + GRACE_MS
-                return false
-            }
+        // Keep the original volatile ordering: publish resting before reading
+        // the last access, so a concurrent TV read either delays rest or waits on this lock.
+        val lastRead = readAt
+        val nativeGrace = CastNative.policy(5, now, lastRead ?: -1L, nativeEnabled = nativeEnabled)
+        val grace = nativeGrace?.takeIf { it >= 0L }
+            ?: if (nativeGrace == null && lastRead != null && now - lastRead < JUST_READ_MS) now + GRACE_MS else null
+        if (grace != null) {
+            resting = false
+            restAt = grace
+            return false
         }
         letGo()
         return true
@@ -53,7 +62,7 @@ internal class PausedRest {
         synchronized(this) {
             if (!resting) return false
             resting = false
-            restAt = now + GRACE_MS
+            restAt = CastNative.policy(6, now, nativeEnabled = nativeEnabled) ?: (now + GRACE_MS)
             hold()
             return true
         }
@@ -76,7 +85,8 @@ internal class PausedRest {
         const val JUST_READ_MS = 10_000L
 
         /** Where Play goes on: the place the TV was stopped at, the start once finished, else where it paused. */
-        fun placeToGoOn(ended: Boolean, continueAt: Long, position: Long): Long = when {
+        fun placeToGoOn(ended: Boolean, continueAt: Long, position: Long): Long =
+            CastNative.policy(7, continueAt, position, if (ended) 1 else 0) ?: when {
             continueAt > 0 -> continueAt
             ended -> 0L
             else -> position

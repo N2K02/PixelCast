@@ -12,7 +12,8 @@ NDK_VERSION = "28.2.13676358"
 JNI_SYMBOLS = ("Java_com_movietogether_app_watch_SpeechPcm_convertNative", "Java_com_pixelcast_app_SpeechPcm_convertNative",
                "Java_com_movietogether_app_watch_SpeechPcm_groupNative", "Java_com_pixelcast_app_SpeechPcm_groupNative",
                "Java_com_movietogether_app_watch_SpeechPcm_fractionalNative", "Java_com_pixelcast_app_SpeechPcm_fractionalNative",
-               "Java_com_movietogether_app_watch_SpeechPcm_directNative", "Java_com_pixelcast_app_SpeechPcm_directNative")
+               "Java_com_movietogether_app_watch_SpeechPcm_directNative", "Java_com_pixelcast_app_SpeechPcm_directNative",
+               "Java_com_pixelcast_app_CastNative_pollNative", "Java_com_pixelcast_app_CastNative_policyNative", "Java_com_pixelcast_app_CastNative_tagNative")
 ABI = {
     "arm64-v8a": ("aarch64-linux-android", "aarch64-linux-android26"),
     "armeabi-v7a": ("armv7-linux-androideabi", "armv7a-linux-androideabi26"),

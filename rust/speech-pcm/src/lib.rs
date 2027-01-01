@@ -4,6 +4,7 @@
 
 mod cues;
 mod fractional;
+mod cast;
 
 use core::{ptr, slice};
 use jni_sys::{JNIEnv, jboolean, jclass, jint, jfloatArray, jshortArray, JNI_ABORT};

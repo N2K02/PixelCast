@@ -13,6 +13,7 @@ internal object SeekLimits {
     private const val END_GAP_MS = 1_000L
 
     fun clamp(targetMs: Long, durationMs: Long): Long {
+        CastNative.policy(1, targetMs, durationMs)?.let { return it }
         val latest = if (durationMs > 0) maxOf(0L, durationMs - END_GAP_MS) else Long.MAX_VALUE
         return targetMs.coerceIn(0L, latest)
     }

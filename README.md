@@ -128,3 +128,15 @@ data is retained or sent anywhere. Host benchmarks with 256 synthetic 8192
 sample blocks reduced Java allocations roughly 70–73%; measured CPU depends
 on sample format (PCM16 faster, float slower in the host trial), so no claim
 about actual phone battery or overall model inference time.
+
+### Rust cast domain engine
+The existing app-owned Rust library handles TV state actions, end-versus-stop,
+queue advancement, retry threshold, polling cadence, pause/rest grace and seek/
+resume eligibility; a bounded response-tag scanner avoids repeated Kotlin regex
+construction for typical UPnP SOAP replies. Unsupported input keeps the original
+parser/policies. Kotlin retains the actual cast executor, Android wakelocks,
+foreground service, SAF, network I/O and multicast/XML device discovery.
+Synthetic 10,000 equivalent poll/response rounds measured managed→native
+median wall 23.27→6.53ms, CPU 22.33→6.53ms and JVM allocation 58.51→1.70MB.
+Not a real Wi-Fi, decoder or phone energy claim. Existing receiver discovery,
+MediaCodec, Vosk, theme and updater remain required.

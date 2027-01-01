@@ -5,6 +5,7 @@ import re
 import unittest
 import xml.etree.ElementTree as ET
 from neutral_palette import self_test as neutral_self_test
+from release_notes import validate as validate_release_notes, self_test as release_notes_self_test
 import tempfile
 import textwrap
 import subprocess
@@ -12,6 +13,20 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 
 class PublicReleaseContract(unittest.TestCase):
+    def test_curated_release_notes_all_channels(self):
+        release_notes_self_test()
+        text = (ROOT / "RELEASE_NOTES.md").read_text()
+        experimental = validate_release_notes(text, "experimental")
+        stable = validate_release_notes(text, "stable")
+        self.assertGreaterEqual(len(experimental.splitlines()), 3)
+        self.assertGreaterEqual(len(stable.splitlines()), 3)
+        self.assertNotEqual(experimental, stable)
+        workflow = (ROOT / ".github/workflows/build.yml").read_text()
+        self.assertIn("python3 .github/scripts/release_notes.py RELEASE_NOTES.md", workflow)
+        self.assertIn("### What's new", workflow)
+        self.assertNotIn("changes=$(git log", workflow)
+        self.assertIn("release-notes.md", workflow)
+
     def test_neutral_frame_rejects_navy_and_light(self):
         neutral_self_test()
 
