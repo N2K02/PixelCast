@@ -9,7 +9,8 @@ from pathlib import Path
 
 RUST_ROOT = Path(__file__).resolve().parent
 NDK_VERSION = "28.2.13676358"
-JNI_SYMBOLS = ("Java_com_movietogether_app_watch_SpeechPcm_convertNative", "Java_com_pixelcast_app_SpeechPcm_convertNative")
+JNI_SYMBOLS = ("Java_com_movietogether_app_watch_SpeechPcm_convertNative", "Java_com_pixelcast_app_SpeechPcm_convertNative",
+               "Java_com_movietogether_app_watch_SpeechPcm_groupNative", "Java_com_pixelcast_app_SpeechPcm_groupNative")
 ABI = {
     "arm64-v8a": ("aarch64-linux-android", "aarch64-linux-android26"),
     "armeabi-v7a": ("armv7-linux-androideabi", "armv7a-linux-androideabi26"),

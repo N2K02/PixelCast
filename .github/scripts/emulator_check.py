@@ -500,6 +500,9 @@ def listens():
     if "actual Rust integer PCM resampler used" not in adb("logcat", "-d", "-s", "SpeechPcm:I", "*:S"):
         raise CheckFailed("release subtitle recognition did not execute Rust PCM conversion")
     ok("actual Rust PCM conversion while recognizing speech verified")
+    if "actual Rust subtitle segmentation used" not in adb("logcat", "-d", "-s", "SpeechPcm:I", "*:S"):
+        raise CheckFailed("release subtitle recognition did not execute Rust subtitle segmentation")
+    ok("actual Rust word-to-cue segmentation verified")
     screenshot("11-made")
     srt = shell(f"cat {FILES}/subtitles/*.srt")
     print(srt)

@@ -37,7 +37,7 @@ internal class SubtitleMaker(private val context: Context) {
                 words += SpokenSubtitles.words(recognizer.finalResult)
             }
         }
-        return SpokenSubtitles.cues(words)
+        return SpokenSubtitles.cues(words, onNative = { android.util.Log.i("SpeechPcm", "actual Rust subtitle segmentation used") })
     }
 
     /** Decodes the first sound track and hands it on in small pieces. */

@@ -2,6 +2,8 @@
 #![cfg_attr(all(not(test), target_os = "android"), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod cues;
+
 use core::{ptr, slice};
 use jni_sys::{JNIEnv, jboolean, jclass, jint, jfloatArray, jshortArray, JNI_ABORT};
 

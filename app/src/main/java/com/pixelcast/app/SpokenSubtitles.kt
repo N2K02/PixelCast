@@ -34,9 +34,25 @@ internal object SpokenSubtitles {
         }
     }
 
-    fun cues(words: List<SpokenWord>): List<SubtitleCue> {
+    fun cues(words: List<SpokenWord>, nativeEnabled: Boolean = true, onNative: () -> Unit = {}): List<SubtitleCue> {
+        val sorted = words.sortedBy { it.startMs }
+        if (nativeEnabled) SpeechPcm.group(sorted)?.let { bounds ->
+            onNative()
+            return List(bounds.size / 2) { i ->
+                val first = bounds[2 * i]
+                val end = bounds[2 * i + 1]
+                val start = sorted[first].startMs
+                val next = if (i + 1 < bounds.size / 2) sorted[bounds[2 * i + 2]].startMs else Long.MAX_VALUE
+                SubtitleCue(start, maxOf(sorted[end - 1].endMs, start + MIN_MS).coerceAtMost(next),
+                    wrap(sorted.subList(first, end).joinToString(" ") { it.text }))
+            }
+        }
+        return managedCues(sorted)
+    }
+
+    private fun managedCues(sorted: List<SpokenWord>): List<SubtitleCue> {
         val groups = mutableListOf<MutableList<SpokenWord>>()
-        for (word in words.sortedBy { it.startMs }) {
+        for (word in sorted) {
             val group = groups.lastOrNull()
             val previous = group?.lastOrNull()
             val starts = previous == null || word.startMs - previous.endMs >= PAUSE_MS ||

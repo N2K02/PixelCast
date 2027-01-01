@@ -14,6 +14,38 @@ internal object SpeechPcm {
         carry: FloatArray, output: ShortArray, next: FloatArray
     ): Boolean
 
+    @JvmStatic private external fun groupNative(words: LongArray, out: IntArray): Int
+
+    /** Sorted numeric metadata, no recognized text or native handles. */
+    fun group(words: List<SpokenWord>): IntArray? {
+        if (!available || words.size !in 1..100_000) return null
+        val metadata = LongArray(words.size * 4)
+        words.forEachIndexed { i, word ->
+            val at = i * 4
+            metadata[at] = word.startMs
+            metadata[at + 1] = word.endMs
+            metadata[at + 2] = word.text.length.toLong()
+            metadata[at + 3] = word.confidence.toRawBits().toLong() and 0xffffffffL
+        }
+        val result = IntArray(words.size * 2)
+        return try {
+            val count = groupNative(metadata, result)
+            if (count !in 0..words.size) null else {
+                var previous = 0
+                for (i in 0 until count) {
+                    val start = result[2 * i]
+                    val end = result[2 * i + 1]
+                    if (start < previous || end <= start || end > words.size) return null
+                    previous = end
+                }
+                result.copyOf(count * 2)
+            }
+        } catch (_: LinkageError) {
+            // The PCM entry point may still be usable in an older native library.
+            null
+        }
+    }
+
     fun convert(samples: ShortArray, count: Int, channels: Int, ratio: Int, carry: FloatArray): Block? {
         if (!available || channels !in 1..8 || ratio !in 1..6 ||
             samples.size > 262144 || count !in 0..samples.size || count % channels != 0 || carry.size > ratio) return null
