@@ -40,7 +40,7 @@ def verify_tree(tree, package):
         raw=attr(b,key)
         bool_hex = re.search(r"0x([0-9a-fA-F]+)$", raw)
         numeric_ok = bool_hex is not None and int(bool_hex.group(1),16) in ((1,0xffffffff) if expected else (0,))
-        if not (raw.startswith('"' + str(expected).lower()+'"') or numeric_ok):
+        if not (raw == str(expected).lower() or raw.startswith('"' + str(expected).lower()+'"') or numeric_ok):
             raise ValueError(f"bad provider flag {key}: {raw}")
     print("APK contains exactly one protected, single-process official Shizuku provider")
 
@@ -56,6 +56,7 @@ def self_test():
       A: android:multiprocess(0x01010013)=(type 0x12)0x0
 """
     verify_tree(good,"com.example")
+    verify_tree(good.replace("(type 0x12)0xffffffff","true").replace("(type 0x12)0x0","false"),"com.example")
     for bad in ("",good+good,good.replace(PROTECTION,"android.permission.INTERNET"),good.replace("com.example.shizuku","wrong")):
         try:verify_tree(bad,"com.example")
         except (AssertionError,ValueError):continue
