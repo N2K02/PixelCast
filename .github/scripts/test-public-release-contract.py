@@ -5,6 +5,7 @@ import re
 import unittest
 import xml.etree.ElementTree as ET
 from neutral_palette import self_test as neutral_self_test
+from system_palette import self_test as system_palette_self_test
 from release_notes import validate as validate_release_notes, self_test as release_notes_self_test
 import tempfile
 import textwrap
@@ -30,6 +31,9 @@ class PublicReleaseContract(unittest.TestCase):
     def test_neutral_frame_rejects_navy_and_light(self):
         neutral_self_test()
 
+    def test_system_palette_frame_requires_real_control_color(self):
+        system_palette_self_test()
+
     def test_framework_window_respects_night_mode(self):
         res = ROOT / "app/src/main/res"
         day = ET.parse(res / "values/themes.xml").getroot().find("style")
@@ -39,10 +43,13 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertIn("Light.NoActionBar", day.get("parent"))
         self.assertNotIn("Light.", night.get("parent"))
         roles = {item.get("name"): item.text for item in night.findall("item")}
-        self.assertEqual(roles["android:windowBackground"], "#101010")
-        self.assertEqual(roles["android:statusBarColor"], "#171717")
-        self.assertEqual(roles["android:navigationBarColor"], "#202020")
-        self.assertEqual(roles["android:colorAccent"], "#DCDCDC")
+        self.assertEqual(roles["android:windowBackground"], "@color/n2k02_window_background")
+        light_roles = {item.get("name"): item.text for item in day.findall("item")}
+        self.assertEqual(light_roles["android:windowBackground"], "@color/n2k02_window_background")
+        self.assertEqual(light_roles["android:colorAccent"], "@color/n2k02_control_accent")
+        self.assertEqual(roles["android:statusBarColor"], "@color/n2k02_surface")
+        self.assertEqual(roles["android:navigationBarColor"], "@color/n2k02_surface_container")
+        self.assertEqual(roles["android:colorAccent"], "@color/n2k02_control_accent")
         self.assertEqual(roles["android:windowLightStatusBar"], "false")
         # The dark parent defaults to light navigation icons. API 26 must not
         # reference the API 27-only windowLightNavigationBar attribute.
@@ -55,12 +62,35 @@ class PublicReleaseContract(unittest.TestCase):
             self.assertNotIn('publish-distribution.sh', source, str(p))
         self.assertFalse((ROOT / '.github/scripts/publish-distribution.sh').exists())
 
+    def test_system_theme_pin_is_immutable(self):
+        build = (ROOT / "app/build.gradle.kts").read_text()
+        self.assertIn('val themeVersion = "0.1.0-exp-bbf520932885"', build)
+        self.assertIn('val themeAarSha256 = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"', build)
+        self.assertIn('strictly(themeVersion)', build)
+        self.assertIn('themeAarSha256', build)
+
+    def test_actual_update_admission_and_signed_probe(self):
+        app = ROOT / "app/src/main/java/com/pixelcast/app"
+        gate = (app / "SessionAdmission.kt").read_text()
+        updater = (app / "LiveUpdater.kt").read_text()
+        self.assertIn('configureAutoInstall(SessionAdmission)', updater)
+        self.assertIn('class UpdateApplication : Application()', gate)
+        self.assertIn('fun reserveIdle()', gate)
+        self.assertIn('fun dispatch(context: Context', gate)
+        self.assertIn('stopSelf()', (app / "CastService.kt").read_text())
+        self.assertIn('android:name=".UpdateApplication"', (ROOT / "app/src/main/AndroidManifest.xml").read_text())
+        self.assertIn('auto-update-admission-smoke.sh', (ROOT / ".github/workflows/emulator-check.yml").read_text())
+        probe = (ROOT / ".github/scripts/UpdateProbe.java").read_text()
+        self.assertIn("Actual service/room admission did not block install", probe)
+        self.assertIn("Pending service start had an idle race", probe)
+        self.assertIn("Installer could not reserve after real teardown", probe)
+
     def test_runtime_uses_public_release_adapter(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
         versions = re.findall(r'\bimplementation\(\x22dev\.n2k02:updater:([^\x22]+)\x22\)', build)
         self.assertTrue(versions)
-        self.assertEqual(set(versions), {'0.1.0-exp-80a6fbed752f'})
-        self.assertIn('"updater" to "0.1.0-exp-80a6fbed752f"', build)
+        self.assertEqual(set(versions), {'0.1.0-exp-f5b2db900457'})
+        self.assertIn('"updater" to "0.1.0-exp-f5b2db900457"', build)
         self.assertIn('listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")', build)
         self.assertIn('dependsOn(verifyComposeMaterial3RuntimeAbi)', build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
@@ -91,8 +121,8 @@ class PublicReleaseContract(unittest.TestCase):
 
     def test_exact_experimental_updater_guard_and_immutable_aar(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
-        self.assertIn('if (version == "0.1.0-exp-80a6fbed752f") return@forEach', build)
-        self.assertIn('"updater:0.1.0-exp-80a6fbed752f" to "04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc"', build)
+        self.assertIn('if (version == "0.1.0-exp-f5b2db900457") return@forEach', build)
+        self.assertIn('"updater:0.1.0-exp-f5b2db900457" to "c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4"', build)
         self.assertIn('if (name.endsWith("RuntimeClasspath"))', build)
         self.assertIn('resolution.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()', build)
         self.assertIn('parent.name == "updater"', build)
@@ -104,13 +134,13 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertIn('verify-networkcore-apk.py', (ROOT / '.github/workflows/emulator-check.yml').read_text())
         guard = (ROOT / '.github/workflows/updater-version-guard.yml').read_text()
         code = textwrap.dedent(guard.split("python3 - <<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0])
-        for version, allowed in (("0.1.0-exp-80a6fbed752f", True), ("0.1.54", True),
+        for version, allowed in (("0.1.0-exp-f5b2db900457", True), ("0.1.54", True),
                                  ("0.1.18", False), ("0.1.+", False),
                                  ("0.1.0-exp-a75ac468a5bf", False), ("0.1.0-exp-15094e780544", False), ("0.1.0-exp-000000000000", False), ("0.1.54-rc1", False)):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
                 project = Path(tmp) / "app"
                 project.mkdir()
-                (project / "build.gradle.kts").write_text(build.replace("0.1.0-exp-80a6fbed752f", version, 1))
+                (project / "build.gradle.kts").write_text(build.replace("0.1.0-exp-f5b2db900457", version, 1))
                 result = subprocess.run(["python3", "-c", code], cwd=tmp, capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
 

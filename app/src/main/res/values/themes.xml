@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Window theme only (shown for a moment at launch); Compose draws the real Material 3 UI. -->
-    <style name="Theme.PixelCast" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.PixelCast" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/n2k02_window_background</item>
+        <item name="android:colorAccent">@color/n2k02_control_accent</item>
+    </style>
 </resources>

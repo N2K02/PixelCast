@@ -24,7 +24,7 @@
     <!-- Installs its own updates (Android asks the user first) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <application
+    <application android:name=".UpdateApplication"
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="PixelCast"

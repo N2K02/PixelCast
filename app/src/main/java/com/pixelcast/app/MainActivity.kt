@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,7 +23,7 @@ import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AdmittedActivity() {
     private companion object { const val MADE_HERE = "Subtitles made on this phone" }
 
     private val prefs by lazy { getSharedPreferences("pixelcast", MODE_PRIVATE) }
@@ -86,6 +85,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (!sessionAdmitted) return
         LiveUpdater.init(this)
         restoreLast()
         handleShare(intent)
@@ -146,11 +146,11 @@ class MainActivity : ComponentActivity() {
             },
             seekTo = { send(CastService.ACTION_SEEK, it) },
             setVolume = { volume ->
-                startService(
-                    Intent(this, CastService::class.java)
-                        .setAction(CastService.ACTION_VOLUME)
-                        .putExtra(CastService.EXTRA_VOLUME, volume)
-                )
+                if (!SessionAdmission.dispatch(this,
+                        Intent(this, CastService::class.java)
+                            .setAction(CastService.ACTION_VOLUME)
+                            .putExtra(CastService.EXTRA_VOLUME, volume),
+                        foreground = false)) SessionAdmission.notifyBusy(this)
             },
             toggleMute = { send(CastService.ACTION_MUTE) },
         )
@@ -183,11 +183,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (!sessionAdmitted) return
         handleShare(intent)
     }
 
     override fun onResume() {
         super.onResume()
+        if (!sessionAdmitted) return
         LiveUpdater.onResume(this)
         CastService.listener = {
             // The saved place changes when a cast pauses, stops or moves on.
@@ -204,6 +206,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        if (!sessionAdmitted) { super.onPause(); return }
         CastService.listener = null
         super.onPause()
     }
@@ -258,16 +261,19 @@ class MainActivity : ComponentActivity() {
         val item = media.singleOrNull() ?: return
         if (item.mime.startsWith("audio") || subtitleUri != null) return
         useMade(item)
+        val ticket = SessionAdmission.beginWork("media-language") ?: return
         thread(name = "language") {
-            // The file may name its language; otherwise the last one used is the best guess.
-            val spoken = SpeechLanguage.of(SubtitleMaker(this).spokenLanguage(Uri.parse(item.uri)))
-                ?: SpeechLanguage.named(prefs.getString("speechLanguage", null)) ?: SpeechLanguage.ENGLISH
-            runOnUiThread {
-                if (media.singleOrNull() != item) return@runOnUiThread
-                suggestedLanguage = spoken
-                if (AutoSubtitles.shouldStart(this, autoSubtitles, item.mime, subtitleUri != null || made.declined(item.uri),
-                        models.ready(spoken), SubtitleService.work.value.busy)) SubtitleService.start(this, item, spoken)
-            }
+            try {
+                // The file may name its language; otherwise the last one used is the best guess.
+                val spoken = SpeechLanguage.of(SubtitleMaker(this).spokenLanguage(Uri.parse(item.uri)))
+                    ?: SpeechLanguage.named(prefs.getString("speechLanguage", null)) ?: SpeechLanguage.ENGLISH
+                runOnUiThread {
+                    if (isDestroyed || media.singleOrNull() != item) return@runOnUiThread
+                    suggestedLanguage = spoken
+                    if (AutoSubtitles.shouldStart(this, autoSubtitles, item.mime, subtitleUri != null || made.declined(item.uri),
+                            models.ready(spoken), SubtitleService.work.value.busy)) SubtitleService.start(this, item, spoken)
+                }
+            } finally { ticket.close() }
         }
     }
 
@@ -379,25 +385,29 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (searching) return
+        val ticket = SessionAdmission.beginWork("tv-discovery") ?: return
         searching = true
         searchHint = "Looking for TVs on your Wi-Fi…"
         thread(name = "ssdp") {
-            val found = runCatching { SsdpDiscovery.discover(this) }.getOrDefault(emptyList())
-            runOnUiThread {
-                searching = false
-                found.forEach { r ->
-                    // Replace a remembered TV with the fresh answer (it may have new details).
-                    val i = tvs.indexOfFirst { it.controlUrl == r.controlUrl }
-                    if (i >= 0) tvs[i] = r else tvs += r
-                    if (selected?.controlUrl == r.controlUrl) selected = r
+            try {
+                val found = runCatching { SsdpDiscovery.discover(this) }.getOrDefault(emptyList())
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    searching = false
+                    found.forEach { r ->
+                        // Replace a remembered TV with the fresh answer (it may have new details).
+                        val i = tvs.indexOfFirst { it.controlUrl == r.controlUrl }
+                        if (i >= 0) tvs[i] = r else tvs += r
+                        if (selected?.controlUrl == r.controlUrl) selected = r
+                    }
+                    if (selected == null && tvs.size == 1) selected = tvs.first()
+                    searchHint = when {
+                        found.isNotEmpty() -> "Found ${found.size} TV(s)"
+                        tvs.isNotEmpty() -> "No new TVs answered. Your last TV is still listed."
+                        else -> "No TVs found. Check the TV is on and on the same Wi-Fi, then try again."
+                    }
                 }
-                if (selected == null && tvs.size == 1) selected = tvs.first()
-                searchHint = when {
-                    found.isNotEmpty() -> "Found ${found.size} TV(s)"
-                    tvs.isNotEmpty() -> "No new TVs answered. Your last TV is still listed."
-                    else -> "No TVs found. Check the TV is on and on the same Wi-Fi, then try again."
-                }
-            }
+            } finally { ticket.close() }
         }
     }
 
@@ -415,20 +425,21 @@ class MainActivity : ComponentActivity() {
             .putString("tvControl", tv.controlUrl)
             .putString("tvRendering", tv.renderingUrl)
             .apply()
-        startForegroundService(
+        if (!SessionAdmission.dispatch(this,
             Intent(this, CastService::class.java)
                 .setAction(CastService.ACTION_CAST)
                 .putQueue(media.map { it.copy(subtitleUri = subtitleUri?.toString().takeIf { _ -> media.size == 1 }) })
                 .putExtra(CastService.EXTRA_CONTROL_URL, tv.controlUrl)
                 .putExtra(CastService.EXTRA_TV_NAME, tv.name)
-                .putExtra(CastService.EXTRA_RENDERING_URL, tv.renderingUrl)
-        )
+                .putExtra(CastService.EXTRA_RENDERING_URL, tv.renderingUrl),
+            foreground = true,
+        )) SessionAdmission.notifyBusy(this)
     }
 
     private fun send(action: String, position: Long? = null) {
         val intent = Intent(this, CastService::class.java).setAction(action)
         position?.let { intent.putExtra(CastService.EXTRA_POSITION, it) }
-        startService(intent)
+        if (!SessionAdmission.dispatch(this, intent, foreground = false)) SessionAdmission.notifyBusy(this)
     }
 
     private fun restoreLast() {

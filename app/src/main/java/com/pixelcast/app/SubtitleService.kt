@@ -68,11 +68,12 @@ class SubtitleService : Service() {
             val intent = Intent(context, SubtitleService::class.java).setData(Uri.parse(item.uri))
                 .putExtra(EXTRA_TITLE, item.title).putExtra(EXTRA_LANGUAGE, language.name)
             // Android refuses this when the app has just left the screen; the next time will do.
-            runCatching { context.startForegroundService(intent) }.onFailure { Log.w(TAG, "Not started", it) }
+            if (!SessionAdmission.dispatch(context, intent, foreground = true)) Log.w(TAG, "Not started")
         }
 
         fun cancel(context: Context) {
-            if (_work.value.busy) context.startService(Intent(context, SubtitleService::class.java).setAction(ACTION_CANCEL))
+            if (_work.value.busy) SessionAdmission.dispatch(context,
+                Intent(context, SubtitleService::class.java).setAction(ACTION_CANCEL), foreground = false)
         }
 
         /** The screen has shown the outcome. */
@@ -84,9 +85,16 @@ class SubtitleService : Service() {
     private var title = ""
     private var shownPercent = -1
 
+    private var serviceTicket: OperationGate.Ticket? = null
+    override fun onCreate() {
+        super.onCreate()
+        serviceTicket = SessionAdmission.beginWork("subtitle-service")
+    }
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        SessionAdmission.consume(intent)
+        if (serviceTicket == null) { stopSelf(); return START_NOT_STICKY }
         val video = intent?.data
         if (intent?.action == ACTION_CANCEL || video == null) {
             cancelled = true
@@ -106,7 +114,10 @@ class SubtitleService : Service() {
         running = true
         val language = SpeechLanguage.named(intent.getStringExtra(EXTRA_LANGUAGE)) ?: SpeechLanguage.ENGLISH
         _work.value = SubtitleWork(video.toString(), SubtitleWork.Phase.LISTENING, language)
-        thread(name = "subtitles") { make(video, language) }
+        val ticket = SessionAdmission.beginWork("subtitle-worker") ?: run { stopSelf(); return START_NOT_STICKY }
+        try {
+            thread(name = "subtitles") { try { make(video, language) } finally { ticket.close() } }
+        } catch (t: RuntimeException) { ticket.close(); throw t }
         return START_NOT_STICKY
     }
 
@@ -175,5 +186,8 @@ class SubtitleService : Service() {
     /** Android limits how long this kind of work may take per day. */
     override fun onTimeout(startId: Int, fgsType: Int) { cancelled = true; stopSelf() }
 
-    override fun onDestroy() { cancelled = true; super.onDestroy() }
+    override fun onDestroy() {
+        cancelled = true
+        try { super.onDestroy() } finally { serviceTicket?.close(); serviceTicket = null }
+    }
 }

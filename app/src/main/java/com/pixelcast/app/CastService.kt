@@ -182,10 +182,13 @@ class CastService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
+    private var serviceTicket: OperationGate.Ticket? = null
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        serviceTicket = SessionAdmission.beginWork("cast-service")
+        if (serviceTicket == null) return
         AppLog.init(applicationContext)
         notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.createNotificationChannel(
@@ -202,6 +205,8 @@ class CastService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        SessionAdmission.consume(intent)
+        if (serviceTicket == null) { stopSelf(); return START_NOT_STICKY }
         when (intent?.action) {
             ACTION_CAST -> {
                 // Must go foreground right away when started with startForegroundService().
@@ -787,16 +792,34 @@ class CastService : Service() {
     }
 
     override fun onDestroy() {
-        AppLog.add("CAST", "CAST_SERVICE_RELEASED")
-        pollTask?.cancel(false)
-        idleStop?.cancel(false)
-        io.shutdown()
-        rest.reset()
-        server.shutdown()
-        releaseLocks()
-        session.isActive = false
-        session.release()
-        if (transport != null) sayItEnded()
+        val ticket = serviceTicket
+        serviceTicket = null
+        if (ticket == null) {
+            io.shutdown()
+        } else {
+            // Keep admission until every already queued cast command has returned.
+            // Do not cancel an active cast to obtain an updater reservation.
+            try {
+                AppLog.add("CAST", "CAST_SERVICE_RELEASED")
+                pollTask?.cancel(false)
+                idleStop?.cancel(false)
+                io.shutdown()
+                rest.reset()
+                server.shutdown()
+                releaseLocks()
+                session.isActive = false
+                session.release()
+                if (transport != null) sayItEnded()
+            } finally {
+                // No timer or worker while idle. This one-shot waiter only exists
+                // during teardown and fails closed if a cast command cannot finish.
+                Thread({
+                    try {
+                        if (io.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)) ticket.close()
+                    } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+                }, "cast-admission-teardown").start()
+            }
+        }
         super.onDestroy()
     }
 

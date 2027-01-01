@@ -20,6 +20,8 @@ import zipfile
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from system_palette import inspect_palettes, control_pixels
+from neutral_palette import neutral_frame
 from emulator import (CheckFailed, OUT, adb, alive, back, become_root, install, launch, ok, run, screenshot, sdk, see,
                       shell, tap, texts, wait_for)
 
@@ -176,6 +178,17 @@ def starts():
     finally:
         shell("settings put system font_scale 1.0; cmd uimode night no")
         time.sleep(4)
+
+    # These are the actual enabled settings switches, not a test-only color view.
+    def capture_system_palette(name, expected):
+        evidence = control_pixels(adb("exec-out", "screencap", binary=True), expected)
+        see("Continue where you left off")
+        capture_layout(adb, shell, PACKAGE, OUT, name, ["Casting", "Continue where you left off", "Home", "Settings", "Quit"], ("Settings", "PixelCast"))
+        if name.endswith("-dark"):
+            evidence["neutral"] = neutral_frame(adb("exec-out", "screencap", binary=True))
+        return evidence
+    inspect_palettes(shell, capture_system_palette)
+    see("Continue where you left off")
     for _ in range(3):
         if "About & updates" in texts(): break
         shell("input swipe 540 1600 540 600 350")

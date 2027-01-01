@@ -68,8 +68,8 @@ val arneLanHostFixture = configurations.create("arneLanHostFixture") {
     isTransitive = false
 }
 // Exact independently verified shared dashboard theme artifact.
-val themeVersion = "0.1.0-exp-8e62557f2b5e"
-val themeAarSha256 = "75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f"
+val themeVersion = "0.1.0-exp-bbf520932885"
+val themeAarSha256 = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"
 configurations.configureEach {
     resolutionStrategy.force("dev.n2k02:theme:$themeVersion")
 }
@@ -88,7 +88,7 @@ dependencies {
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
-    implementation("dev.n2k02:updater:0.1.0-exp-80a6fbed752f") { version { strictly("0.1.0-exp-80a6fbed752f") } }
+    implementation("dev.n2k02:updater:0.1.0-exp-f5b2db900457") { version { strictly("0.1.0-exp-f5b2db900457") } }
     implementation("dev.n2k02:networkcore-lan:$arneLanVersion")
     add(arneLanHostFixture.name, "dev.n2k02:networkcore-lan-host-linux-x86_64:$arneLanVersion@jar")
     testImplementation("junit:junit:4.13.2")
@@ -112,7 +112,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // Only the verified immutable Rust metadata updater is exempt from the stable minimum.
-            if (version == "0.1.0-exp-80a6fbed752f") return@forEach
+            if (version == "0.1.0-exp-f5b2db900457") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -146,7 +146,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-80a6fbed752f", "networkcore-lan" to arneLanVersion).forEach { (artifact, version) ->
+            mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-f5b2db900457", "networkcore-lan" to arneLanVersion).forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
@@ -162,7 +162,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
                     val parent = edge.from.moduleVersion
                     val selected = edge.selected.moduleVersion
                     parent?.group == "dev.n2k02" && parent.name == "updater" &&
-                        parent.version == "0.1.0-exp-80a6fbed752f" &&
+                        parent.version == "0.1.0-exp-f5b2db900457" &&
                         selected?.group == "dev.n2k02" && selected.name == "networkcore" &&
                         selected.version == networkCoreVersion
                 }) { "$name missing exact updater -> NetworkCore runtime dependency" }
@@ -282,7 +282,7 @@ val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdate
     group = "verification"
     doLast {
         val expected = mapOf(
-            "updater:0.1.0-exp-80a6fbed752f" to "04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc",
+            "updater:0.1.0-exp-f5b2db900457" to "c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4",
             "networkcore:0.1.0-exp-0da0bf8b156e" to "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
         )
         expected.forEach { (coordinate, checksum) ->

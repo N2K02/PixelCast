@@ -1,7 +1,8 @@
 ## Experimental
-- Changed: TV playback, pause, stop, queue and recovery decisions now use the Rust session engine.
-- Changed: Paused-cast sleep coordination and playback resume decisions use bounded native logic.
-- Improved: UPnP response handling avoids repeated regular-expression processing.
+- Changed: Controls automatically use the Android system wallpaper accent colors.
+- Changed: Dark mode keeps charcoal panels and near-black backgrounds while using system accent colors.
+- Improved: Native Android controls follow the system accent on Android 12 and newer.
+- Added: Optional Shizuku updates when fully idle; active or pending playback and device sessions require manual installation.
 
 ## Stable
 - Improved: Casting recovery, pause and resume, end-of-video handling, and queue progression.
@@ -9,3 +10,5 @@
 - Improved: On-device subtitle processing and local media transfers using the native Rust core.
 - Changed: Modern home and grouped settings with near-black charcoal dark mode.
 - Improved: Shared app updater and verified download handling.
+- Improved: Active controls follow Android system Material You colors while dark surfaces stay charcoal.
+- Added: Optional verified Shizuku updates only when the app and all its sessions are idle.
