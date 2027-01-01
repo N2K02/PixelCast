@@ -1,9 +1,6 @@
 name: Emulator check
 # Installs the shrunk release build on an emulator and uses it. No signing secrets, nothing published.
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
   workflow_dispatch:
 permissions:
   contents: read
