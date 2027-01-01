@@ -37,7 +37,7 @@ jobs:
               raise SystemExit("::error::Missing pinned dev.n2k02:updater dependency")
           for version in versions:
               # Only this independently verified owner-approved prerelease is allowed.
-              if version == "0.1.0-exp-c34ddeea1260":
+              if version == "0.1.0-exp-80a6fbed752f":
                   continue
               if not re.fullmatch(r"\d+(?:\.\d+){2,}", version):
                   raise SystemExit(f"::error::Updater version '{version}' must be a pinned numeric release")

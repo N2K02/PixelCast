@@ -1,5 +1,6 @@
 """Reliability evidence from the throwaway release emulator, never a real phone."""
 import json
+from neutral_palette import neutral_frame
 from pathlib import Path
 import re
 import struct
@@ -74,6 +75,10 @@ def capture_layout(adb, shell, package, out, name, expected, header=None):
     (Path(out) / f"{name}.xml").write_text(xml)
     (Path(out) / f"{name}.png").write_bytes(png)
     validate_layout(xml, png, package, expected, header)
+    if "dark-large" in name:
+        evidence = neutral_frame(adb("exec-out", "screencap", binary=True))
+        record(out, name + "-neutral-colors", evidence)
+        print(f"  neutral charcoal palette verified: {evidence}")
 
 
 def service_records(shell, package, names):

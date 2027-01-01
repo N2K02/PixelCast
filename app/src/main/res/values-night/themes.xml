@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.PixelCast" parent="android:Theme.Material.NoActionBar" />
+    <style name="Theme.PixelCast" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#101010</item>
+        <item name="android:statusBarColor">#171717</item>
+        <item name="android:navigationBarColor">#202020</item>
+        <item name="android:colorAccent">#DCDCDC</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
 </resources>
