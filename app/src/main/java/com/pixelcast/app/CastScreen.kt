@@ -3,7 +3,6 @@ package com.pixelcast.app
 import androidx.compose.animation.AnimatedVisibility
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +26,9 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -70,13 +72,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.n2k02.theme.N2K02DashboardPanel
 import dev.n2k02.theme.N2K02DashboardSectionHeader
 import dev.n2k02.theme.N2K02DashboardStatusChip
 import dev.n2k02.theme.N2K02DashboardTone
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsRow
+import dev.n2k02.theme.N2K02SettingsToggleRow
 import java.net.URL
 
 /** Longer queues are summed up instead of filling the screen. */
@@ -139,6 +143,7 @@ fun CastScreen(state: UiState, actions: UiActions) {
     }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
@@ -201,37 +206,27 @@ fun CastScreen(state: UiState, actions: UiActions) {
                 Modifier.fillMaxSize().padding(padding)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text(
-                    "Casting",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 4.dp),
-                )
-                ListItem(
-                    headlineContent = { Text("Continue where you left off") },
-                    supportingContent = { Text("Videos longer than 5 minutes start again at the place you stopped") },
-                    leadingContent = { Icon(painterResource(R.drawable.ic_play), contentDescription = null) },
-                    trailingContent = { Switch(checked = state.resumeEnabled, onCheckedChange = null) },
-                    modifier = Modifier.toggleable(
-                        value = state.resumeEnabled, role = Role.Switch, onValueChange = actions.setResume,
-                    ),
-                )
+                N2K02SettingsGroup(title = "Casting") {
+                    N2K02SettingsToggleRow(
+                        title = "Continue where you left off",
+                        subtitle = "Videos longer than 5 minutes start again at the place you stopped",
+                        icon = Icons.Rounded.PlayArrow,
+                        checked = state.resumeEnabled,
+                        onCheckedChange = actions.setResume,
+                    )
+                }
                 SubtitleSettings(state, actions)
-                Text(
-                    "App information",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
-                )
-                ListItem(
-                    headlineContent = { Text("About & updates") },
-                    supportingContent = { Text(if (updateStatus.hasPendingUpdate()) "A new update is available" else "Version, experimental builds and update checks") },
-                    leadingContent = { Icon(painterResource(R.drawable.ic_system_update), contentDescription = null) },
-                    trailingContent = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
-                    modifier = Modifier.clickable { showingUpdates = true },
-                )
+                N2K02SettingsGroup(title = "App information") {
+                    N2K02SettingsRow(
+                        title = "About & updates",
+                        subtitle = if (updateStatus.hasPendingUpdate()) "A new update is available" else "Version, experimental builds and update checks",
+                        icon = Icons.Rounded.SystemUpdate,
+                        onClick = { showingUpdates = true },
+                        trailing = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
+                    )
+                }
             }
         } else LazyColumn(
             contentPadding = PaddingValues(
@@ -266,15 +261,20 @@ fun CastScreen(state: UiState, actions: UiActions) {
                 }
             }
             item {
-                Text(
-                    "While casting, the same controls are in your notification shade and on the lock screen, " +
-                        "and your phone's volume buttons change the TV's volume. " +
-                        "MP4 (H.264/AAC) videos and MP3 songs work best. Choose several files to play them one " +
-                        "after another, or share them from Files or Photos straight to PixelCast.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
+                N2K02DashboardPanel(Modifier.fillMaxWidth(), compact = true) {
+                    N2K02DashboardSectionHeader(
+                        title = "Casting tips", icon = Icons.Rounded.Info,
+                        tone = N2K02DashboardTone.NEUTRAL, compact = true,
+                    )
+                    Text(
+                        "While casting, the same controls are in your notification shade and on the lock screen, " +
+                            "and your phone's volume buttons change the TV's volume. " +
+                            "MP4 (H.264/AAC) videos and MP3 songs work best. Choose several files to play them one " +
+                            "after another, or share them from Files or Photos straight to PixelCast.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -307,7 +307,6 @@ private fun NowPlayingCard(status: CastService.Status, actions: UiActions) {
             },
             valueRange = 0f..durationSec,
             enabled = status.active && status.durationMs > 0,
-            modifier = Modifier.padding(top = 8.dp),
         )
         Row(Modifier.fillMaxWidth()) {
             Text(formatTime(((dragging ?: positionSec) * 1000).toLong()), style = MaterialTheme.typography.labelLarge)
@@ -318,7 +317,6 @@ private fun NowPlayingCard(status: CastService.Status, actions: UiActions) {
             )
         }
 
-        Spacer(Modifier.height(12.dp))
         FlowRow(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -360,7 +358,7 @@ private fun NowPlayingCard(status: CastService.Status, actions: UiActions) {
         }
 
         if (status.hasPrevious || status.hasNext) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilledTonalButton(
                     onClick = actions.previous, enabled = status.hasPrevious,
                     shapes = ButtonDefaults.shapes(), modifier = Modifier.weight(1f),

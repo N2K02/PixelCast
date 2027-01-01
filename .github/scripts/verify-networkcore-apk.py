@@ -5,7 +5,8 @@ import sys
 import zipfile
 
 ABIS = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86_64": (2, 62)}
-LIBS = ("libn2k02_network_jni.so", "libn2k02_networkcore_lan.so", "libn2k02_speech_pcm.so")
+LIBS = ("libn2k02_network_jni.so", "libn2k02_networkcore_lan.so", "libn2k02_speech_pcm.so", "libn2k02_updater_metadata.so")
+UPDATER_EXPORT = b"Java_dev_n2k02_updater_NativeMetadataScanner_nativeScan"
 
 
 def verify_elf(data, abi):
@@ -49,8 +50,11 @@ def verify_apk(path):
             raise ValueError(f"Wrong ARNE JNI entries: {entries}")
         for abi in ABIS:
             for lib in LIBS:
-                verify_elf(apk.read(f"lib/{abi}/{lib}"), abi)
-    print("ARNE JNI: exact existing three ABIs for regular Core, optional LAN and speech PCM; all ELFs 16 KB aligned")
+                data = apk.read(f"lib/{abi}/{lib}")
+                verify_elf(data, abi)
+                if lib == "libn2k02_updater_metadata.so" and UPDATER_EXPORT not in data:
+                    raise ValueError(f"{abi}: Rust updater metadata JNI export missing")
+    print("ARNE JNI: exact existing three ABIs for regular Core, optional LAN, speech PCM and Rust updater metadata; all ELFs 16 KB aligned")
 
 
 if __name__ == "__main__":

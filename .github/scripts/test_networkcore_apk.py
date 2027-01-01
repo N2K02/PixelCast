@@ -34,8 +34,18 @@ class NetworkCoreApkTest(unittest.TestCase):
             with zipfile.ZipFile(apk_path, "w") as apk:
                 for abi in module.ABIS:
                     for lib in module.LIBS:
-                        apk.writestr(f"lib/{abi}/{lib}", elf(abi))
+                        apk.writestr(f"lib/{abi}/{lib}", elf(abi) + (module.UPDATER_EXPORT if lib == "libn2k02_updater_metadata.so" else b""))
             module.verify_apk(apk_path)
+
+    def test_reject_updater_without_jni_export(self):
+        with tempfile.TemporaryDirectory() as folder:
+            apk_path = pathlib.Path(folder) / "invalid-updater.apk"
+            with zipfile.ZipFile(apk_path, "w") as apk:
+                for abi in module.ABIS:
+                    for lib in module.LIBS:
+                        apk.writestr(f"lib/{abi}/{lib}", elf(abi))
+            with self.assertRaisesRegex(ValueError, "Rust updater metadata JNI export missing"):
+                module.verify_apk(apk_path)
 
     def test_reject_incomplete(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -64,7 +74,7 @@ class NetworkCoreApkTest(unittest.TestCase):
                 with zipfile.ZipFile(apk_path, "w") as apk:
                     for abi in module.ABIS:
                         for lib in module.LIBS:
-                            apk.writestr(f"lib/{abi}/{lib}", elf(abi))
+                            apk.writestr(f"lib/{abi}/{lib}", elf(abi) + (module.UPDATER_EXPORT if lib == "libn2k02_updater_metadata.so" else b""))
                     apk.writestr(path, elf("x86_64"))
                 with self.assertRaises(ValueError):
                     module.verify_apk(apk_path)

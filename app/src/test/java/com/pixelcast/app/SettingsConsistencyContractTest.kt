@@ -4,17 +4,29 @@ import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Guard the mRadio-aligned Settings layout. Home and app functionality stay independent. */
+/** Guard shared grouped settings, real callbacks and no duplicate updater title. */
 class SettingsConsistencyContractTest {
+    private fun source(name: String): String {
+        val relative = "app/src/main/java/com/pixelcast/app/$name"
+        return listOf(File(relative), File("../$relative")).firstOrNull { it.isFile }?.readText()
+            ?: error("Missing $relative")
+    }
+
     @Test fun settingsUsesConsistentRowsAndUpdatePlacement() {
-        val relative = "app/src/main/java/com/pixelcast/app/CastScreen.kt"
-        val source = listOf(File(relative), File("../$relative"))
-            .firstOrNull { it.isFile }?.readText() ?: error("Missing $relative")
-        val menu = source.substringAfter("} else if (showingSettings) {", "")
-        assertTrue("Settings menu section must exist", menu.isNotBlank())
-        assertTrue("Settings must have mRadio-style section heading", menu.contains("App information"))
-        assertTrue("Settings should have aligned ListItems", menu.contains("headlineContent = { Text(\"About & updates\") }"))
-        assertTrue("Updates must remain available", menu.contains("headlineContent = { Text(\"About & updates\") }"))
-        // A single-item Settings page intentionally needs no diagnostic divider.
+        val menu = source("CastScreen.kt").substringAfter("} else if (showingSettings) {", "")
+            .substringBefore("} else LazyColumn")
+        assertTrue(menu.isNotBlank())
+        assertTrue(menu.contains("N2K02SettingsGroup(title = \"Casting\")"))
+        assertTrue(menu.contains("N2K02SettingsToggleRow("))
+        assertTrue(menu.contains("onCheckedChange = actions.setResume"))
+        assertTrue(menu.contains("N2K02SettingsGroup(title = \"App information\")"))
+        assertTrue(menu.indexOf("SubtitleSettings(state, actions)") < menu.indexOf("title = \"About & updates\""))
+        assertTrue(menu.contains("onClick = { showingUpdates = true }"))
+        val subtitles = source("SubtitleUi.kt").substringAfter("internal fun SubtitleSettings")
+        assertTrue(subtitles.contains("N2K02SettingsGroup(title = \"Subtitles\")"))
+        assertTrue(subtitles.contains("enabled = possible"))
+        assertTrue(subtitles.contains("onCheckedChange = actions.setAutoSubtitles"))
+        assertTrue(subtitles.contains("actions.removeLanguage(language)"))
+        assertTrue(subtitles.contains("N2K02SettingsDivider()"))
     }
 }

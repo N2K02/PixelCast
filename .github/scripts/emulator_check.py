@@ -153,12 +153,21 @@ def starts():
     capture_layout(adb, shell, PACKAGE, OUT, "2-home", ["Video or song", "Nothing chosen yet", "Choose", "TV", "Find TVs", "Home", "Settings", "Quit"], ("Home", "PixelCast"))
     tap("Settings", last=True)
     see("Continue where you left off")
-    screenshot("3-settings")
+    # Prove the new full-row switch calls the existing stored setting twice.
+    # This is a disposable CI emulator and the original value is restored.
+    become_root()
+    tap("Continue where you left off")
+    wait_for("shared settings switch persists off", lambda:
+        'name="resumeEnabled" value="false"' in shell(f"cat /data/data/{PACKAGE}/shared_prefs/pixelcast.xml", check=False))
+    tap("Continue where you left off")
+    wait_for("shared settings switch restores on", lambda:
+        'name="resumeEnabled" value="true"' in shell(f"cat /data/data/{PACKAGE}/shared_prefs/pixelcast.xml", check=False))
+    capture_layout(adb, shell, PACKAGE, OUT, "3-settings", ["Casting", "Continue where you left off", "Subtitles", "App information", "About & updates", "Home", "Settings", "Quit"], ("Settings", "PixelCast"))
     shell("cmd uimode night yes; settings put system font_scale 1.3")
     try:
         time.sleep(4)
         see("Continue where you left off")
-        capture_layout(adb, shell, PACKAGE, OUT, "3-dark-large-settings", ["Home", "Settings", "Quit"], ("Settings", "PixelCast"))
+        capture_layout(adb, shell, PACKAGE, OUT, "3-dark-large-settings", ["Casting", "Continue where you left off", "Subtitles", "Home", "Settings", "Quit"], ("Settings", "PixelCast"))
         tap("Home", last=True)
         see("Nothing chosen yet")
         capture_layout(adb, shell, PACKAGE, OUT, "3-dark-large-home", ["Home", "Settings", "Quit", "Video or song", "Nothing chosen yet", "Choose"], ("Home", "PixelCast"))
@@ -167,6 +176,9 @@ def starts():
     finally:
         shell("settings put system font_scale 1.0; cmd uimode night no")
         time.sleep(4)
+    for _ in range(3):
+        if "About & updates" in texts(): break
+        shell("input swipe 540 1600 540 600 350")
     tap("About & updates")
     time.sleep(3)
     shell("input swipe 540 500 540 1700 300")
@@ -518,7 +530,7 @@ def listens():
         # From now on by itself, and without internet.
         tap("Settings", last=True)
         tap("Make subtitles by itself")
-        screenshot("12-subtitle-settings")
+        capture_layout(adb, shell, PACKAGE, OUT, "12-subtitle-settings", ["Subtitles", "Make subtitles by itself", "Downloaded language", "Remove", "Home", "Settings", "Quit"], ("Settings", "PixelCast"))
         back()
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", f"{work}/talk.mp4", "-c:v", "copy",
                         "-c:a", "aac", "-ar", "44100", f"{work}/again.mp4"], check=True)
