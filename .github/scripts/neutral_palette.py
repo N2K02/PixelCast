@@ -1,6 +1,8 @@
 """Check app-owned screen surface colors in a disposable signed-release emulator."""
 from collections import Counter
 import struct
+import re
+import xml.etree.ElementTree as ET
 
 # Shared dashboard dark role values; accent icons and media are not sampled as surfaces.
 DARK_ROLE_VALUES = (16, 23, 28, 32, 37, 45, 54)
@@ -48,6 +50,45 @@ def neutral_frame(raw):
     return evidence
 
 
+def updater_hero_frame(raw, xml, package, primary):
+    """Target actual status-card heading and primary Download control, not whole-screen averages."""
+    if len(raw)<12:
+        raise AssertionError("Invalid raw framebuffer")
+    w,h,fmt=struct.unpack_from("<III",raw)
+    channels={1:4,2:4,3:3}.get(fmt)
+    if channels is None or not (100<=w<=4096 and 100<=h<=4096):
+        raise AssertionError("Unsupported framebuffer")
+    offset=len(raw)-w*h*channels
+    if offset not in (12,16):raise AssertionError("Invalid framebuffer length")
+    root=ET.fromstring(xml[xml.index("<"):])
+    def rect(label):
+        bounds=set()
+        for node in root.iter("node"):
+            if node.get("package")!=package or label not in (node.get("text"),node.get("content-desc")):continue
+            m=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",node.get("bounds",""))
+            if m:
+                a,b,c,d=map(int,m.groups())
+                if 0<=a<c<=w and 0<=b<d<=h:bounds.add((a,b,c,d))
+        if len(bounds)!=1:raise AssertionError(f"Expected actual {label!r} control, found {bounds}")
+        return bounds.pop()
+    def samples(x0,y0,x1,y1):
+        for y in range(max(0,y0),min(h,y1),2):
+            for x in range(max(0,x0),min(w,x1),2):
+                i=offset+(y*w+x)*channels
+                yield raw[i:i+3]
+    a,b,c,d=rect("New update available")
+    height=d-b
+    hero=Counter(nearest_dark_role(px) for px in samples(int(w*.16),b-height//5,int(w*.84),d+height//3))
+    total=sum(hero.values())
+    if total==0 or hero[37]/total<0.58:
+        raise AssertionError(f"Actual update hero must use neutral surfaceContainerHigh #252525: {hero}")
+    a,b,c,d=rect("Download update")
+    height=d-b
+    cta=Counter(samples(a,b-height//6,c,d+height//6))
+    matches=sum(count for px,count in cta.items() if all(abs(x-y)<=2 for x,y in zip(px,primary)))
+    if matches<12:raise AssertionError("Actual Download update control did not use system primary")
+    return {"hero_neutral_high_fraction":round(hero[37]/total,3),"cta_primary_samples":matches}
+
 def self_test():
     def frame(navy=False, bright=False):
         w, h = 160, 320
@@ -65,7 +106,21 @@ def self_test():
             raise RuntimeError("Accepted non-neutral or malformed screenshot")
         except AssertionError:
             pass
-    print("Neutral framebuffer parser tests passed")
+    w,h=160,320
+    raw=bytearray(struct.pack("<IIII",w,h,1,0))
+    accent=(166,205,185)
+    for y in range(h):
+        for x in range(w):
+            rgb=(37,37,37) if 60<=y<140 else (accent if 85<=x<150 and 155<=y<205 else (16,16,16))
+            raw.extend((*rgb,255))
+    xml='<hierarchy><node package="com.example" text="New update available" bounds="[35,80][120,106]"/><node package="com.example" text="Download update" bounds="[90,170][145,190]"/></hierarchy>'
+    evidence=updater_hero_frame(bytes(raw),xml,"com.example",accent)
+    assert evidence["hero_neutral_high_fraction"] == 1 and evidence["cta_primary_samples"]>12
+    for bad, color in ((bytes(raw).replace(bytes((37,37,37,255)),bytes((30,45,80,255))),accent),(bytes(raw),(180,80,80))):
+        try:updater_hero_frame(bad,xml,"com.example",color)
+        except AssertionError:continue
+        raise RuntimeError("Accepted tinted hero or incorrect primary CTA")
+    print("Neutral framebuffer and updater-hero checks passed")
 
 
 if __name__ == "__main__":

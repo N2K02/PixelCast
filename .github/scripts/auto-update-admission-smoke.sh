@@ -21,7 +21,7 @@ javac -source 8 -target 8 -cp "$platform" -d "$out/classes" .github/scripts/Upda
 "$bt/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android --out "$out/probe.apk" "$out/probe-aligned.apk"
 "$bt/apksigner" verify "$out/probe.apk"
 adb install -r "$out/probe.apk"
-adb shell am instrument -w dev.n2k02.updateprobe/.UpdateProbe | tee "$out/result.txt"
+adb shell am instrument -w -r dev.n2k02.updateprobe/.UpdateProbe | tee "$out/result.txt"
 grep -q 'Verified production automatic-update admission:' "$out/result.txt"
 grep -q 'INSTRUMENTATION_CODE: -1' "$out/result.txt"
 cp "$out/result.txt" "${CHECK_OUT:-$RUNNER_TEMP/emulator-out}/update-admission.txt"
