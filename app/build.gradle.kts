@@ -67,6 +67,13 @@ val arneLanHostFixture = configurations.create("arneLanHostFixture") {
     isCanBeConsumed = false
     isTransitive = false
 }
+// Exact independently verified shared dashboard theme artifact.
+val themeVersion = "0.1.0-exp-05d6fd1ad0ba"
+val themeAarSha256 = "f49514f8d1e2e0577afd8ff29dd0026645ccf683a47d8cf51ed0befb343c660a"
+configurations.configureEach {
+    resolutionStrategy.force("dev.n2k02:theme:$themeVersion")
+}
+
 dependencies {
     // Material 3 Expressive (MaterialExpressiveTheme, expressive shapes/motion/components)
     implementation("androidx.compose.material3:material3:1.6.0-alpha03")
@@ -80,7 +87,7 @@ dependencies {
 
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
-    implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
     implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
     implementation("dev.n2k02:networkcore-lan:$arneLanVersion")
     add(arneLanHostFixture.name, "dev.n2k02:networkcore-lan-host-linux-x86_64:$arneLanVersion@jar")
@@ -139,7 +146,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf", "networkcore-lan" to arneLanVersion).forEach { (artifact, version) ->
+            mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-a75ac468a5bf", "networkcore-lan" to arneLanVersion).forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
@@ -183,6 +190,20 @@ fun sha256ArneLan(file: File): String {
     }
     return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
+val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
+    group = "verification"
+    description = "Verify the original resolved dashboard Theme AAR digest before building"
+    doLast {
+        val dependency = project.dependencies.create("dev.n2k02:theme:$themeVersion@aar")
+        val artifact = project.configurations.detachedConfiguration(dependency).apply { isTransitive = false }.singleFile
+        check(sha256ArneLan(artifact) == themeAarSha256) { "Dashboard Theme AAR checksum mismatch" }
+        logger.lifecycle("Verified original dashboard Theme AAR $themeVersion SHA-256 $themeAarSha256")
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyDashboardThemeArtifact)
+}
+
 val verifyArneLanArtifact = tasks.register("verifyArneLanArtifact") {
     group = "verification"
     description = "Verify exact ARNE LAN package digest before Android builds"

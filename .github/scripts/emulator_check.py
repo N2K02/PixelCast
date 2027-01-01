@@ -150,7 +150,7 @@ def starts():
     launch(PACKAGE, ".MainActivity")
     see("Nothing chosen yet")
     see("No TVs found", 60)
-    screenshot("2-home")
+    capture_layout(adb, shell, PACKAGE, OUT, "2-home", ["Video or song", "Nothing chosen yet", "Choose", "TV", "Find TVs", "Home", "Settings", "Quit"], ("Home", "PixelCast"))
     tap("Settings", last=True)
     see("Continue where you left off")
     screenshot("3-settings")
@@ -161,7 +161,7 @@ def starts():
         capture_layout(adb, shell, PACKAGE, OUT, "3-dark-large-settings", ["Home", "Settings", "Quit"], ("Settings", "PixelCast"))
         tap("Home", last=True)
         see("Nothing chosen yet")
-        capture_layout(adb, shell, PACKAGE, OUT, "3-dark-large-home", ["Home", "Settings", "Quit"], ("Home", "PixelCast"))
+        capture_layout(adb, shell, PACKAGE, OUT, "3-dark-large-home", ["Home", "Settings", "Quit", "Video or song", "Nothing chosen yet", "Choose"], ("Home", "PixelCast"))
         tap("Settings", last=True)
         see("Continue where you left off")
     finally:
@@ -196,7 +196,7 @@ def casts(require_native=True):
     cast("one.mp4", "two.mp4")
     see("Playing on PretendTV")
     see("1 of 2")
-    screenshot("5-casting")
+    capture_layout(adb, shell, PACKAGE, OUT, "5-casting", ["Playing on PretendTV", "Back 10 seconds", "Pause", "Forward 10 seconds", "Stop casting"], ("Home", "PixelCast"))
     status, headers, full = fetch()
     if (status, len(full)) != (200, 300_000):
         raise CheckFailed(f"full file: {status}, {len(full)} bytes")
