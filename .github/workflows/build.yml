@@ -173,6 +173,8 @@ jobs:
           "$BT/zipalign" -c -P 16 4 "${APK_NAME:-$APP-$VERSION}.apk" || exit 1
           python3 -m unittest discover -s .github/scripts -p test_networkcore_apk.py || exit 1
           python3 .github/scripts/verify-networkcore-apk.py "${APK_NAME:-$APP-$VERSION}.apk" || exit 1
+          python3 .github/scripts/verify-shizuku-provider.py --self-test || exit 1
+          python3 .github/scripts/verify-shizuku-provider.py "$BT/aapt2" "${APK_NAME:-$APP-$VERSION}.apk" com.pixelcast.app || exit 1
 
       - name: Upload APK (workflow artifact)
         uses: actions/upload-artifact@v7

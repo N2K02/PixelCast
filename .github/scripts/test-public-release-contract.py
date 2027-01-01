@@ -79,6 +79,16 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertIn('fun dispatch(context: Context', gate)
         self.assertIn('stopSelf()', (app / "CastService.kt").read_text())
         self.assertIn('android:name=".UpdateApplication"', (ROOT / "app/src/main/AndroidManifest.xml").read_text())
+        manifest = ET.parse(ROOT / "app/src/main/AndroidManifest.xml").getroot()
+        ns = "{http://schemas.android.com/apk/res/android}"
+        providers = [p for p in manifest.findall("application/provider") if p.get(ns+"name")=="rikka.shizuku.ShizukuProvider"]
+        self.assertEqual(len(providers),1)
+        for key, expected in [("authorities","${applicationId}.shizuku"),("permission","android.permission.INTERACT_ACROSS_USERS_FULL"),("exported","true"),("enabled","true"),("multiprocess","false")]:
+            self.assertEqual(providers[0].get(ns+key),expected)
+        build = (ROOT / "app/build.gradle.kts").read_text()
+        self.assertIn('implementation("dev.rikka.shizuku:provider:13.1.5")',build)
+        self.assertIn("verify-shizuku-provider.py", (ROOT / ".github/workflows/build.yml").read_text())
+        subprocess.run(["python3", str(ROOT / ".github/scripts/verify-shizuku-provider.py"), "--self-test"], check=True)
         self.assertIn('auto-update-admission-smoke.sh', (ROOT / ".github/workflows/emulator-check.yml").read_text())
         probe = (ROOT / ".github/scripts/UpdateProbe.java").read_text()
         self.assertIn("Actual service/room admission did not block install", probe)
