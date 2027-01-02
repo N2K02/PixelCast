@@ -8,8 +8,6 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.annotation.Keep
-import dev.n2k02.updater.UpdateAutoInstallGuard
-import dev.n2k02.updater.UpdateAutoInstallLease
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -20,7 +18,7 @@ import java.util.concurrent.atomic.AtomicLong
  * process death: unknown admission is not proof of idle.
  */
 @Keep
-internal object SessionAdmission : UpdateAutoInstallGuard {
+internal object SessionAdmission {
     private const val TAG = "UpdateAdmission"
     private const val EXTRA = "com.pixelcast.app.UPDATE_ADMISSION"
     private val gate = OperationGate()
@@ -37,15 +35,6 @@ internal object SessionAdmission : UpdateAutoInstallGuard {
     fun reserveIdle(): AutoCloseable? = gate.reserve()
 
     fun reservedIdle(lease: AutoCloseable) = (lease as? OperationGate.Lease)?.valid() == true
-
-    override suspend fun isIdleForAutomaticUpdate() = idleNow()
-    override suspend fun tryAcquireInstallLease(): UpdateAutoInstallLease? {
-        val lease = reserveIdle() as? OperationGate.Lease ?: return null
-        return object : UpdateAutoInstallLease {
-            override suspend fun isStillIdle() = reservedIdle(lease)
-            override fun close() = lease.close()
-        }
-    }
 
     fun notifyBusy(context: Context) {
         Toast.makeText(context, "App is busy. Please try again shortly.", Toast.LENGTH_SHORT).show()
@@ -84,7 +73,7 @@ internal object SessionAdmission : UpdateAutoInstallGuard {
     }
 }
 
-/** Registration belongs to Application so a background update job never depends on a screen. */
+/** Initialize the shared manual updater once per application process. */
 class UpdateApplication : Application() {
     override fun onCreate() {
         super.onCreate()

@@ -41,7 +41,7 @@ internal object LiveUpdater {
         ),
 
         offerPreferences = prefs(),
-    ).also { it.configureAutoInstall(SessionAdmission) }
+    )
 
     val controller: UpdaterController get() = requireNotNull(instance)
 

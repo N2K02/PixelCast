@@ -82,7 +82,7 @@ public final class UpdateProbe extends Instrumentation {
             ProviderInfo[] providers = context.getPackageManager().getPackageInfo(pkg,PackageManager.GET_PROVIDERS).providers;
             int shizuku = 0;
             if (providers != null) for (ProviderInfo p : providers) if (p.name.equals("rikka.shizuku.ShizukuProvider")) shizuku++;
-            require(shizuku == 1,"Exactly one Shizuku provider expected");
+            require(shizuku == 0,"Manual-only app must not contain Shizuku provider");
             waitIdle();
             AutoCloseable first = lease();
             require(first != null && (Boolean)reserved.invoke(gate,first),"Idle app could not reserve");
@@ -98,7 +98,7 @@ public final class UpdateProbe extends Instrumentation {
             fixturePrefs.edit().putBoolean("autoSubtitles",false).commit();
             Activity active = startMain();
             SystemClock.sleep(1000);
-            require(!idleNow() && lease() == null,"Actual Activity did not block automatic install");
+            require(!idleNow() && lease() == null,"Actual Activity did not hold its admission ticket");
             // Let initial discovery/language work finish, but leave the actual
             // Activity visible for Android's foreground-service start rules.
             long workEnd = SystemClock.elapsedRealtime()+45000;
@@ -152,7 +152,7 @@ public final class UpdateProbe extends Instrumentation {
             android.content.SharedPreferences.Editor restore = fixturePrefs.edit();
             if (hadAuto) restore.putBoolean("autoSubtitles",oldAuto); else restore.remove("autoSubtitles");
             restore.commit();
-            result.putString("stream","Verified production automatic-update admission: actual UI, pending service, active service, teardown, idle reservation; exactly one Shizuku provider");
+            result.putString("stream","Verified production session admission: actual UI, pending service, active service, teardown, idle reservation; no Shizuku provider");
             finish(Activity.RESULT_OK,result);
         } catch (Throwable failure) {
             result.putString("stream","Update admission probe failed: "+failure);

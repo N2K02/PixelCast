@@ -3,7 +3,7 @@
 - Changed: Controls automatically use the Android system wallpaper accent colors.
 - Changed: Dark mode keeps charcoal panels and near-black backgrounds while using system accent colors.
 - Improved: Native Android controls follow the system accent on Android 12 and newer.
-- Added: Optional Shizuku updates when fully idle; active or pending playback and device sessions require manual installation.
+- Changed: Updated verified Rust networking; app updates are manual-only, with active playback and pending sessions protected.
 - Improved: Update status cards remain neutral charcoal in dark mode; the main Download action follows the system accent.
 
 ## Stable
