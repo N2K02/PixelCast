@@ -20,6 +20,7 @@ internal class SubtitleMaker(private val context: Context) {
     /** @return the subtitles, or an empty list when nobody speaks. */
     fun listen(video: Uri, model: File, cancelled: () -> Boolean, progress: (Float) -> Unit): List<SubtitleCue> {
         LibVosk.setLogLevel(LogLevel.WARNINGS)
+        if (cancelled()) throw InterruptedException()
         val words = mutableListOf<SpokenWord>()
         Model(model.path).use { loaded ->
             Recognizer(loaded, SpeechAudio.RATE.toFloat()).use { recognizer ->
@@ -30,18 +31,13 @@ internal class SubtitleMaker(private val context: Context) {
                     if (count > 0 && recognizer.acceptWaveForm(samples, count)) words += SpokenSubtitles.words(recognizer.result)
                 }
                 readAudio(video, cancelled, progress) { startMs, samples ->
-                    var silence = clock.silenceBefore(startMs)
-                    while (silence > 0) {
-                        val n = minOf(silence, SpeechAudio.RATE)
-                        feed(ShortArray(n), n)
-                        silence -= n
-                    }
+                    clock.feedSilenceBefore(startMs, cancelled, ::feed)
                     feed(samples, samples.size)
                 }
                 words += SpokenSubtitles.words(recognizer.finalResult)
             }
         }
-        return SpokenSubtitles.cues(words)
+        return SpokenSubtitles.cues(words, onNative = { android.util.Log.i("SpeechPcm", "actual Rust subtitle segmentation used") })
     }
 
     /** Decodes the first sound track and hands it on in small pieces. */
@@ -61,6 +57,9 @@ internal class SubtitleMaker(private val context: Context) {
 
             val info = MediaCodec.BufferInfo()
             var audio: SpeechAudio? = null
+            var loggedNative = false
+            var loggedFractional = false
+            var loggedDirect = false
             var float = false
             var channels = 1
             var sent = false
@@ -92,11 +91,20 @@ internal class SubtitleMaker(private val context: Context) {
                     if (info.size > 0) {
                         val data = decoder.getOutputBuffer(ready)!!.order(ByteOrder.nativeOrder())
                         data.position(info.offset).limit(info.offset + info.size)
-                        val samples = if (float) {
-                            val f = data.asFloatBuffer()
-                            ShortArray(f.remaining()) { (f.get() * 32_767f).coerceIn(-32_768f, 32_767f).toInt().toShort() }
-                        } else ShortArray(info.size / 2).also { data.asShortBuffer().get(it) }
-                        use(info.presentationTimeUs / 1_000, audio!!.convert(samples))
+                        val converted = audio!!.convert(data, float)
+                        if (!loggedDirect && audio.usedDirectNative) {
+                            loggedDirect = true
+                            android.util.Log.i("SpeechPcm", "actual Rust direct PCM buffer used")
+                        }
+                        if (!loggedNative && audio.usedNative) {
+                            loggedNative = true
+                            android.util.Log.i("SpeechPcm", "actual Rust integer PCM resampler used")
+                        }
+                        if (!loggedFractional && audio.usedFractionalNative) {
+                            loggedFractional = true
+                            android.util.Log.i("SpeechPcm", "actual Rust fractional PCM resampler used")
+                        }
+                        use(info.presentationTimeUs / 1_000, converted)
                         if (durationUs > 0) progress((info.presentationTimeUs.toFloat() / durationUs).coerceIn(0f, 1f))
                     }
                     decoder.releaseOutputBuffer(ready, false)

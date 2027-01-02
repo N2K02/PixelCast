@@ -16,6 +16,17 @@ internal sealed interface HttpRange {
         /** [total] is the file size, which must be known and positive. */
         fun parse(header: String?, total: Long): HttpRange {
             if (total <= 0) return Unsatisfiable
+            if (header == null) return Full
+            val native = RustHttpRange.parse(header, total) ?: return parseKotlin(header, total)
+            return when (native.status) {
+                -1 -> Unsatisfiable
+                0 -> Full
+                else -> Part(native.start, native.end)
+            }
+        }
+
+        internal fun parseKotlin(header: String?, total: Long): HttpRange {
+            if (total <= 0) return Unsatisfiable
             val match = header?.let(SINGLE::matchEntire) ?: return Full
             val (first, last) = match.destructured
             if (first.isEmpty() && last.isEmpty()) return Full

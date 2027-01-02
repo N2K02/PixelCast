@@ -115,9 +115,16 @@ class AvTransport(private val controlUrl: String) {
             .replace("\"", "&quot;")
             .replace("'", "&apos;")
 
-        fun tag(xml: String, name: String): String? =
-            Regex("<(?:\\w+:)?$name>(.*?)</(?:\\w+:)?$name>", RegexOption.DOT_MATCHES_ALL)
+        fun tag(xml: String, name: String, nativeEnabled: Boolean = true): String? {
+            if (nativeEnabled) CastNative.tag(xml, name)?.let { result ->
+                if (result == -1L) return null
+                val start = (result ushr 32).toInt()
+                val end = result.toInt()
+                if (start in 0..xml.length && end in start..xml.length) return xml.substring(start, end).trim()
+            }
+            return Regex("<(?:\\w+:)?$name>(.*?)</(?:\\w+:)?$name>", RegexOption.DOT_MATCHES_ALL)
                 .find(xml)?.groupValues?.get(1)?.trim()
+        }
 
         fun formatTime(ms: Long): String {
             val total = (ms.coerceAtLeast(0) / 1000)

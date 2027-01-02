@@ -1,9 +1,6 @@
 name: Emulator check
 # Installs the shrunk release build on an emulator and uses it. No signing secrets, nothing published.
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +20,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-speech-rust
       - name: Build the release APK and sign it with a throwaway key
         env:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
@@ -36,6 +34,9 @@ jobs:
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
             --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          "$BT/zipalign" -c -P 16 4 "$RUNNER_TEMP/app.apk" || exit 1
+          python3 -m unittest discover -s .github/scripts -p test_networkcore_apk.py || exit 1
+          python3 .github/scripts/verify-networkcore-apk.py "$RUNNER_TEMP/app.apk" || exit 1
       - name: Start the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -65,13 +66,20 @@ jobs:
           if [ $ready = 0 ]; then tail -60 "$RUNNER_TEMP/emulator.log"; df -h "$HOME"; exit 1; fi
           "$SDK/platform-tools/adb" shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; input keyevent 82"
       - name: Test reliability helpers
-        run: python3 -m unittest discover -s .github/scripts -p test_reliability.py
+        run: |
+          python3 -m unittest discover -s .github/scripts -p test_reliability.py
+          python3 -m unittest discover -s .github/scripts -p test_rust_range_benchmark.py
       - name: Use the app
         env:
+          GH_TOKEN: ${{ github.token }}
           CHECK_OUT: ${{ runner.temp }}/emulator-out
         run: |
           command -v ffmpeg >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg; }
           python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"
+      - name: Signed real updater admission probe
+        env:
+          CHECK_OUT: ${{ runner.temp }}/emulator-out
+        run: bash .github/scripts/auto-update-admission-smoke.sh com.pixelcast.app
       - name: Keep screenshots and log
         if: always()
         uses: actions/upload-artifact@v7

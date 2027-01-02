@@ -3,12 +3,13 @@ package com.pixelcast.app
 import androidx.compose.animation.AnimatedVisibility
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -65,9 +72,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardSectionHeader
+import dev.n2k02.theme.N2K02DashboardStatusChip
+import dev.n2k02.theme.N2K02DashboardTone
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsRow
+import dev.n2k02.theme.N2K02SettingsToggleRow
 import java.net.URL
 
 /** Longer queues are summed up instead of filling the screen. */
@@ -130,6 +143,7 @@ fun CastScreen(state: UiState, actions: UiActions) {
     }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
@@ -192,37 +206,27 @@ fun CastScreen(state: UiState, actions: UiActions) {
                 Modifier.fillMaxSize().padding(padding)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text(
-                    "Casting",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 4.dp),
-                )
-                ListItem(
-                    headlineContent = { Text("Continue where you left off") },
-                    supportingContent = { Text("Videos longer than 5 minutes start again at the place you stopped") },
-                    leadingContent = { Icon(painterResource(R.drawable.ic_play), contentDescription = null) },
-                    trailingContent = { Switch(checked = state.resumeEnabled, onCheckedChange = null) },
-                    modifier = Modifier.toggleable(
-                        value = state.resumeEnabled, role = Role.Switch, onValueChange = actions.setResume,
-                    ),
-                )
+                N2K02SettingsGroup(title = "Casting") {
+                    N2K02SettingsToggleRow(
+                        title = "Continue where you left off",
+                        subtitle = "Videos longer than 5 minutes start again at the place you stopped",
+                        icon = Icons.Rounded.PlayArrow,
+                        checked = state.resumeEnabled,
+                        onCheckedChange = actions.setResume,
+                    )
+                }
                 SubtitleSettings(state, actions)
-                Text(
-                    "App information",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
-                )
-                ListItem(
-                    headlineContent = { Text("About & updates") },
-                    supportingContent = { Text(if (updateStatus.hasPendingUpdate()) "A new update is available" else "Version, experimental builds and update checks") },
-                    leadingContent = { Icon(painterResource(R.drawable.ic_system_update), contentDescription = null) },
-                    trailingContent = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
-                    modifier = Modifier.clickable { showingUpdates = true },
-                )
+                N2K02SettingsGroup(title = "App information") {
+                    N2K02SettingsRow(
+                        title = "About & updates",
+                        subtitle = if (updateStatus.hasPendingUpdate()) "A new update is available" else "Version, experimental builds and update checks",
+                        icon = Icons.Rounded.SystemUpdate,
+                        onClick = { showingUpdates = true },
+                        trailing = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
+                    )
+                }
             }
         } else LazyColumn(
             contentPadding = PaddingValues(
@@ -257,126 +261,117 @@ fun CastScreen(state: UiState, actions: UiActions) {
                 }
             }
             item {
-                Text(
-                    "While casting, the same controls are in your notification shade and on the lock screen, " +
-                        "and your phone's volume buttons change the TV's volume. " +
-                        "MP4 (H.264/AAC) videos and MP3 songs work best. Choose several files to play them one " +
-                        "after another, or share them from Files or Photos straight to PixelCast.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
+                N2K02DashboardPanel(Modifier.fillMaxWidth(), compact = true) {
+                    N2K02DashboardSectionHeader(
+                        title = "Casting tips", icon = Icons.Rounded.Info,
+                        tone = N2K02DashboardTone.NEUTRAL, compact = true,
+                    )
+                    Text(
+                        "While casting, the same controls are in your notification shade and on the lock screen, " +
+                            "and your phone's volume buttons change the TV's volume. " +
+                            "MP4 (H.264/AAC) videos and MP3 songs work best. Choose several files to play them one " +
+                            "after another, or share them from Files or Photos straight to PixelCast.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun NowPlayingCard(status: CastService.Status, actions: UiActions) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-        shape = MaterialTheme.shapes.extraLarge,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(20.dp)) {
-            Text(
-                status.title,
-                style = MaterialTheme.typography.headlineSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                listOf("on ${status.tvName}", status.queueLabel).filter { it.isNotEmpty() }.joinToString(" · "),
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(status.message, style = MaterialTheme.typography.bodyMedium)
+    N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+        N2K02DashboardSectionHeader(
+            title = status.title,
+            icon = Icons.Rounded.Cast,
+            tone = N2K02DashboardTone.INFO,
+            subtitle = listOf("on ${status.tvName}", status.queueLabel).filter { it.isNotEmpty() }.joinToString(" · "),
+        )
+        N2K02DashboardStatusChip(status.message,
+            if (status.playing) N2K02DashboardTone.GOOD else N2K02DashboardTone.NEUTRAL,
+            compact = true)
 
-            // Seek bar: shows the TV's position; dragging seeks when you let go.
-            var dragging by remember { mutableStateOf<Float?>(null) }
-            val durationSec = (status.durationMs / 1000f).coerceAtLeast(1f)
-            val positionSec = (status.positionMs / 1000f).coerceIn(0f, durationSec)
-            Slider(
-                value = dragging ?: positionSec,
-                onValueChange = { dragging = it },
-                onValueChangeFinished = {
-                    dragging?.let { actions.seekTo((it * 1000).toLong()) }
-                    dragging = null
-                },
-                valueRange = 0f..durationSec,
-                enabled = status.active && status.durationMs > 0,
-                modifier = Modifier.padding(top = 8.dp),
+        // Seek bar: shows the TV's position; dragging seeks when you let go.
+        var dragging by remember { mutableStateOf<Float?>(null) }
+        val durationSec = (status.durationMs / 1000f).coerceAtLeast(1f)
+        val positionSec = (status.positionMs / 1000f).coerceIn(0f, durationSec)
+        Slider(
+            value = dragging ?: positionSec,
+            onValueChange = { dragging = it },
+            onValueChangeFinished = {
+                dragging?.let { actions.seekTo((it * 1000).toLong()) }
+                dragging = null
+            },
+            valueRange = 0f..durationSec,
+            enabled = status.active && status.durationMs > 0,
+        )
+        Row(Modifier.fillMaxWidth()) {
+            Text(formatTime(((dragging ?: positionSec) * 1000).toLong()), style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (status.durationMs > 0) formatTime(status.durationMs) else "--:--",
+                style = MaterialTheme.typography.labelLarge,
             )
-            Row(Modifier.fillMaxWidth()) {
-                Text(formatTime(((dragging ?: positionSec) * 1000).toLong()), style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    if (status.durationMs > 0) formatTime(status.durationMs) else "--:--",
-                    style = MaterialTheme.typography.labelLarge,
+        }
+
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilledTonalIconButton(
+                onClick = actions.rewind,
+                enabled = status.active,
+                shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier.size(48.dp),
+            ) { Icon(painterResource(R.drawable.ic_rewind), contentDescription = "Back 10 seconds") }
+
+            FilledIconButton(
+                onClick = actions.togglePlay,
+                enabled = status.active,
+                shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier.size(width = 76.dp, height = 56.dp),
+            ) {
+                Icon(
+                    painterResource(if (status.playing) R.drawable.ic_pause else R.drawable.ic_play),
+                    contentDescription = if (status.playing) "Pause" else "Play",
+                    modifier = Modifier.size(32.dp),
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FilledTonalIconButton(
-                    onClick = actions.rewind,
-                    enabled = status.active,
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier.size(56.dp),
-                ) { Icon(painterResource(R.drawable.ic_rewind), contentDescription = "Back 10 seconds") }
+            FilledTonalIconButton(
+                onClick = actions.forward,
+                enabled = status.active,
+                shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier.size(48.dp),
+            ) { Icon(painterResource(R.drawable.ic_forward), contentDescription = "Forward 10 seconds") }
 
-                FilledIconButton(
-                    onClick = actions.togglePlay,
-                    enabled = status.active,
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier.size(width = 96.dp, height = 72.dp),
-                ) {
-                    Icon(
-                        painterResource(if (status.playing) R.drawable.ic_pause else R.drawable.ic_play),
-                        contentDescription = if (status.playing) "Pause" else "Play",
-                        modifier = Modifier.size(32.dp),
-                    )
-                }
+            FilledTonalIconButton(
+                onClick = actions.stop,
+                enabled = status.active,
+                shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier.size(48.dp),
+            ) { Icon(painterResource(R.drawable.ic_stop), contentDescription = "Stop casting") }
+        }
 
-                FilledTonalIconButton(
-                    onClick = actions.forward,
-                    enabled = status.active,
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier.size(56.dp),
-                ) { Icon(painterResource(R.drawable.ic_forward), contentDescription = "Forward 10 seconds") }
-
-                FilledTonalIconButton(
-                    onClick = actions.stop,
-                    enabled = status.active,
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier.size(56.dp),
-                ) { Icon(painterResource(R.drawable.ic_stop), contentDescription = "Stop casting") }
+        if (status.hasPrevious || status.hasNext) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledTonalButton(
+                    onClick = actions.previous, enabled = status.hasPrevious,
+                    shapes = ButtonDefaults.shapes(), modifier = Modifier.weight(1f),
+                ) { Text("Previous") }
+                FilledTonalButton(
+                    onClick = actions.next, enabled = status.hasNext,
+                    shapes = ButtonDefaults.shapes(), modifier = Modifier.weight(1f),
+                ) { Text("Next") }
             }
+        }
 
-            if (status.hasPrevious || status.hasNext) {
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FilledTonalButton(
-                        onClick = actions.previous, enabled = status.hasPrevious,
-                        shapes = ButtonDefaults.shapes(), modifier = Modifier.weight(1f),
-                    ) { Text("Previous") }
-                    FilledTonalButton(
-                        onClick = actions.next, enabled = status.hasNext,
-                        shapes = ButtonDefaults.shapes(), modifier = Modifier.weight(1f),
-                    ) { Text("Next") }
-                }
-            }
-
-            if (status.active && status.volume >= 0) {
-                VolumeRow(status, actions)
-            }
+        if (status.active && status.volume >= 0) {
+            VolumeRow(status, actions)
         }
     }
 }
@@ -417,31 +412,30 @@ private fun VolumeRow(status: CastService.Status, actions: UiActions) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MediaCard(state: UiState, actions: UiActions) {
-    ElevatedCard(shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth()) {
-        SectionTitle("Video or song")
-        val single = state.media.singleOrNull()
-        ListItem(
-            leadingContent = { Icon(painterResource(R.drawable.ic_play), contentDescription = null) },
-            headlineContent = {
-                Text(
-                    when {
-                        single != null -> single.title
-                        state.media.isEmpty() -> "Nothing chosen yet"
-                        else -> "${state.media.size} files, one after another"
-                    },
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-            },
-            supportingContent = {
-                if (single != null) Text(
-                    if (state.continuesAtMs > 0) "Continues at ${formatTime(state.continuesAtMs)}" else single.mime
-                )
-            },
-            trailingContent = {
-                FilledTonalButton(onClick = actions.pickMedia, shapes = ButtonDefaults.shapes()) {
+    N2K02DashboardPanel(Modifier.fillMaxWidth(), compact = true) {
+        N2K02DashboardSectionHeader(
+            title = "Video or song", icon = Icons.Rounded.Movie, compact = true,
+            trailingAction = {
+                FilledTonalButton(onClick = actions.pickMedia, shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(if (state.media.isEmpty()) "Choose" else "Change")
                 }
             },
+        )
+        val single = state.media.singleOrNull()
+        Text(
+            when {
+                single != null -> single.title
+                state.media.isEmpty() -> "Nothing chosen yet"
+                else -> "${state.media.size} files, one after another"
+            },
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        if (single != null) Text(
+            if (state.continuesAtMs > 0) "Continues at ${formatTime(state.continuesAtMs)}" else single.mime,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (state.media.size > 1) {
             state.media.take(MAX_LISTED).forEachIndexed { i, item ->
@@ -450,14 +444,14 @@ private fun MediaCard(state: UiState, actions: UiActions) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 3.dp),
+                    modifier = Modifier.padding(vertical = 3.dp),
                 )
             }
             if (state.media.size > MAX_LISTED) Text(
                 "and ${state.media.size - MAX_LISTED} more",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 3.dp),
+                modifier = Modifier.padding(vertical = 3.dp),
             )
         }
         // Subtitles only make sense for videos.
@@ -472,11 +466,11 @@ private fun MediaCard(state: UiState, actions: UiActions) {
                 },
                 trailingContent = {
                     if (state.subtitleName == null) {
-                        FilledTonalButton(onClick = actions.pickSubtitle, shapes = ButtonDefaults.shapes()) {
+                        FilledTonalButton(onClick = actions.pickSubtitle, shapes = ButtonDefaults.shapes(), modifier = Modifier.heightIn(min = 48.dp)) {
                             Text("Add")
                         }
                     } else {
-                        OutlinedButton(onClick = actions.clearSubtitle, shapes = ButtonDefaults.shapes()) {
+                        OutlinedButton(onClick = actions.clearSubtitle, shapes = ButtonDefaults.shapes(), modifier = Modifier.heightIn(min = 48.dp)) {
                             Text("Remove")
                         }
                     }
@@ -485,40 +479,42 @@ private fun MediaCard(state: UiState, actions: UiActions) {
             )
             if (state.subtitleName == null) MakeSubtitles(state, single, actions)
         }
-        Spacer(Modifier.height(8.dp))
     }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TvCard(state: UiState, actions: UiActions) {
-    ElevatedCard(shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Box(Modifier.weight(1f)) { SectionTitle("TV") }
-            if (state.searching) {
-                LoadingIndicator(Modifier.padding(end = 16.dp, top = 8.dp).size(40.dp))
-            } else {
-                OutlinedButton(
-                    onClick = actions.findTvs,
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.padding(end = 16.dp, top = 8.dp),
-                ) { Text("Find TVs") }
-            }
-        }
+    N2K02DashboardPanel(Modifier.fillMaxWidth(), compact = true) {
+        N2K02DashboardSectionHeader(
+            title = "TV", icon = Icons.Rounded.Tv, compact = true,
+            subtitle = state.selected?.name,
+            trailingAction = {
+                if (state.searching) {
+                    LoadingIndicator(Modifier.size(40.dp))
+                } else {
+                    OutlinedButton(
+                        onClick = actions.findTvs,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text("Find TVs") }
+                }
+            },
+        )
         val hint = if (state.localNetworkBlocked) LocalNetworkAccess.BLOCKED_HINT else state.searchHint
         if (hint.isNotEmpty()) {
             Text(
                 hint,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                modifier = Modifier.padding(vertical = 4.dp),
             )
         }
         if (state.localNetworkBlocked) {
             Button(
                 onClick = actions.allowLocalNetwork,
                 shapes = ButtonDefaults.shapes(),
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
             ) { Text("Allow access") }
         }
         state.tvs.forEach { tv ->
@@ -531,25 +527,8 @@ private fun TvCard(state: UiState, actions: UiActions) {
                     containerColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
                     else MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
-                modifier = Modifier.clickable { actions.selectTv(tv) },
+                modifier = Modifier.heightIn(min = 48.dp).clickable { actions.selectTv(tv) },
             )
         }
-        Spacer(Modifier.height(8.dp))
     }
-}
-
-@Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp),
-    )
-}
-
-fun formatTime(ms: Long): String {
-    val s = ms / 1000
-    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60)
-    else "%d:%02d".format(s / 60, s % 60)
 }

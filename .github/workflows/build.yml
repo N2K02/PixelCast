@@ -46,6 +46,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-speech-rust
 
       - name: Configure APK build channel
         run: |
@@ -101,8 +102,10 @@ jobs:
           if [ -n "$last" ] && git rev-parse -q --verify "refs/tags/$last" >/dev/null; then prev="$last"; fi
           [ -n "$prev" ] || prev=$(git tag -l 'build-*' | sort -V | tail -1 || true)
           if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
-          changes=$(git log --no-merges --pretty='- %s' $range | head -40)
-          [ -n "$changes" ] || changes="- Rebuild, no code changes"
+          python3 .github/scripts/release_notes.py --self-test || exit 1
+          channel=stable
+          [ "$GITHUB_EVENT_NAME" != "pull_request" ] || channel=experimental
+          changes=$(python3 .github/scripts/release_notes.py RELEASE_NOTES.md "$channel") || exit 1
           {
             echo "## $APP $ver"
             echo "Version code: $VERSION_CODE"
@@ -132,6 +135,7 @@ jobs:
           SIGNING_PASSPHRASE: ${{ secrets.SIGNING_PASSPHRASE }}
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
         run: |
+          sed -i "1c## $APP $VERSION${VERSION_SUFFIX:-}" release-notes.md
           echo "Android SDK: ${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           chmod +x gradlew
@@ -166,6 +170,11 @@ jobs:
             --out "${APK_NAME:-$APP-$VERSION}.apk" $APK_INPUT
           rm -rf "$K"
           "$BT/apksigner" verify --print-certs "${APK_NAME:-$APP-$VERSION}.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
+          "$BT/zipalign" -c -P 16 4 "${APK_NAME:-$APP-$VERSION}.apk" || exit 1
+          python3 -m unittest discover -s .github/scripts -p test_networkcore_apk.py || exit 1
+          python3 .github/scripts/verify-networkcore-apk.py "${APK_NAME:-$APP-$VERSION}.apk" || exit 1
+          python3 .github/scripts/verify-shizuku-provider.py --self-test || exit 1
+          python3 .github/scripts/verify-shizuku-provider.py "$BT/aapt2" "${APK_NAME:-$APP-$VERSION}.apk" com.pixelcast.app || exit 1
 
       - name: Upload APK (workflow artifact)
         uses: actions/upload-artifact@v7

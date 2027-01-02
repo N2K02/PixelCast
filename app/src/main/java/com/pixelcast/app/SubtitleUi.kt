@@ -8,16 +8,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +30,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsRow
+import dev.n2k02.theme.N2K02SettingsToggleRow
+import dev.n2k02.theme.N2K02SettingsDivider
 
 /** Under a video without subtitles: offer to write them down from its sound, or show how far that is. */
 @Composable
@@ -94,24 +97,31 @@ private fun LanguageDialog(state: UiState, close: () -> Unit, start: (SpeechLang
 
 @Composable
 internal fun SubtitleSettings(state: UiState, actions: UiActions) {
-    Text("Subtitles", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
     val possible = state.readyLanguages.isNotEmpty()
-    ListItem(
-        headlineContent = { Text("Make subtitles by itself") },
-        supportingContent = {
-            Text(if (possible) "For every video you choose without subtitles, on this phone. Waits when the battery is below ${AutoSubtitles.MIN_BATTERY}%."
-                else "Make subtitles for one video first, so the language is on this phone.")
-        },
-        leadingContent = { Icon(painterResource(R.drawable.ic_subtitles), contentDescription = null) },
-        trailingContent = { Switch(checked = state.autoSubtitles, onCheckedChange = null, enabled = possible) },
-        modifier = Modifier.toggleable(state.autoSubtitles, enabled = possible, role = Role.Switch, onValueChange = actions.setAutoSubtitles),
-    )
-    state.readyLanguages.sortedBy { it.label }.forEach { language ->
-        ListItem(
-            headlineContent = { Text(language.label) },
-            supportingContent = { Text("Downloaded language") },
-            trailingContent = { TextButton(onClick = { actions.removeLanguage(language) }) { Text("Remove") } },
+    N2K02SettingsGroup(title = "Subtitles") {
+        N2K02SettingsToggleRow(
+            title = "Make subtitles by itself",
+            subtitle = if (possible) "For every video you choose without subtitles, on this phone. Waits when the battery is below ${AutoSubtitles.MIN_BATTERY}%."
+                else "Make subtitles for one video first, so the language is on this phone.",
+            icon = Icons.Rounded.Subtitles,
+            checked = state.autoSubtitles,
+            enabled = possible,
+            onCheckedChange = actions.setAutoSubtitles,
         )
+        state.readyLanguages.sortedBy { it.label }.forEach { language ->
+            N2K02SettingsDivider()
+            N2K02SettingsRow(
+                title = language.label,
+                subtitle = "Downloaded language",
+                icon = Icons.Rounded.Subtitles,
+                showChevron = false,
+            )
+            // The model removal remains an explicit, separately reachable action.
+            Row(Modifier.fillMaxWidth().padding(end = 16.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { actions.removeLanguage(language) },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove") }
+            }
+        }
     }
 }

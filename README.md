@@ -99,3 +99,44 @@ Android DLNA/UPnP media casting app for sending local videos and music from a ph
 - **Source code and issue reporting:** [PixelCast repository](https://github.com/N2K02/PixelCast)
 
 The APK is distributed through GitHub Releases. If no release is available, check the repository's Releases page for future published builds. Google indexing is not guaranteed; this section provides clear crawlable links for visitors and search engines.
+
+### Shared native HTTP Range parser
+
+The local media server uses the optional ARNE `dev.n2k02:networkcore-lan:0.1.0-exp-c4bc3bba1919`
+library for bounded ASCII range interpretation, retaining the original Kotlin fallback for
+unsupported input, missing libraries or ABI issues. It uses permissive DLNA range policy, preserving existing
+HTTP behavior. File IO, authorization (where applicable), local network permissions, socket
+lifecycle and casting/sync stay app-owned. No cellular routing, HTTPS client engine or
+unnecessary runtime dependencies are added.
+
+The shared AAR is version- and SHA-256-pinned, preserves ARM64, ARMv7 and x86_64, and
+has 16 KiB-aligned ELF load segments. Builds require the existing N2K02 Packages access.
+Actual host JNI tests use the separately version-pinned, SHA-verified Linux x86_64 host fixture
+(test-only, never in the APK) with CheckJNI, unchanged fallback parity and JNI boundary tests.
+The signed minified release emulator must exercise actual native parsing and exact range
+responses, preserving all existing app checks. Comparative CPU, PSS, APK payload and
+HTTP workload metrics are observations, not guaranteed network/battery gains.
+
+### Native direct speech PCM
+The on-device, local subtitle decoder passes its checked MediaCodec PCM byte
+window directly to the existing Rust resampler before releasing the buffer.
+Integer and fractional rates, PCM16 and floating-point samples, aligned and
+unaligned windows, exact carry/phase and Java-compatible rounding remain
+covered by synthetic parity tests. Unsupported layout or unavailable native
+code retains the original managed copy/conversion path. No buffer or media
+data is retained or sent anywhere. Host benchmarks with 256 synthetic 8192
+sample blocks reduced Java allocations roughly 70–73%; measured CPU depends
+on sample format (PCM16 faster, float slower in the host trial), so no claim
+about actual phone battery or overall model inference time.
+
+### Rust cast domain engine
+The existing app-owned Rust library handles TV state actions, end-versus-stop,
+queue advancement, retry threshold, polling cadence, pause/rest grace and seek/
+resume eligibility; a bounded response-tag scanner avoids repeated Kotlin regex
+construction for typical UPnP SOAP replies. Unsupported input keeps the original
+parser/policies. Kotlin retains the actual cast executor, Android wakelocks,
+foreground service, SAF, network I/O and multicast/XML device discovery.
+Synthetic 10,000 equivalent poll/response rounds measured managed→native
+median wall 23.27→6.53ms, CPU 22.33→6.53ms and JVM allocation 58.51→1.70MB.
+Not a real Wi-Fi, decoder or phone energy claim. Existing receiver discovery,
+MediaCodec, Vosk, theme and updater remain required.
