@@ -1,4 +1,5 @@
 ## Experimental
+- Improved: Rust speech PCM bypasses redundant averaging of target-rate mono samples while preserving streaming lookahead.
 - Changed: Controls automatically use the Android system wallpaper accent colors.
 - Changed: Dark mode keeps charcoal panels and near-black backgrounds while using system accent colors.
 - Improved: Native Android controls follow the system accent on Android 12 and newer.

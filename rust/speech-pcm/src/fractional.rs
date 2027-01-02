@@ -47,6 +47,22 @@ fn convert_samples(count:usize,input:impl Fn(usize)->i16,channels:usize,rate:i32
                    out:&mut [i16],next:&mut [f32])->Option<(usize,usize,f64)>{
     let (total,step)=validate(count,channels,rate,carry.len(),phase,out.len())?;
     if next.len()!=MAX_CARRY || carry.iter().any(|v|!(-32768.0..=32767.0).contains(v)){return None}
+    // Mono PCM already at the target rate needs no averaging or rounding
+    // of new i16 samples. Keep the existing one-frame lookahead and round
+    // any fractional carry left by a previous conversion exactly as before.
+    if phase==0.0 && rate==16000 && channels==1 {
+        let n=total.saturating_sub(1);
+        let rem=total-n;
+        let from_carry=n.min(carry.len());
+        for (dst,&value) in out[..from_carry].iter_mut().zip(carry) {
+            *dst=super::round_java(value as f64);
+        }
+        for (i,dst) in out[from_carry..n].iter_mut().enumerate() {
+            *dst=input(i);
+        }
+        if rem!=0 {next[0]=sample(&input,channels,carry,n);}
+        return Some((n,rem,0.0));
+    }
     // Integer rates do not need the fractional sample cache or weighted
     // window. Preserve exact lookahead, carry and ties.
     if phase==0.0 && rate%16000==0 && (1..=6).contains(&(rate/16000)){
@@ -274,6 +290,25 @@ mod direct_tests {
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]fn target_rate_mono_preserves_lookahead_and_fractional_carry(){
+  let carry_values=[-32768.,-1.5,-0.5,0.5,1.5,32767.,0.,2.,3.,4.,5.,6.,7.,8.,9.,10.];
+  let mut seed=37u32;
+  for len in [0,1,2,17,257,MAX_INPUT] {
+   let pcm:Vec<i16>=(0..len).map(|_|{seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);(seed>>16) as i16}).collect();
+   for carry_len in [0,1,2,MAX_CARRY] {
+    let carry=&carry_values[..carry_len];
+    let total=len+carry_len;let n=total.saturating_sub(1);
+    let mut out=vec![123;total+1];let mut next=[42.;MAX_CARRY];
+    let expected:Vec<i16>=(0..n).map(|i|super::super::round_java(sample(|j|pcm[j],1,carry,i) as f64)).collect();
+    assert_eq!(convert(&pcm,1,16000,carry,0.,&mut out,&mut next),Some((n,total-n,0.)));
+    assert_eq!(&out[..n],&expected[..]);
+    assert!(out[n..].iter().all(|&v|v==123));
+    if total>0{assert_eq!(next[0],sample(|j|pcm[j],1,carry,n));}
+    else{assert_eq!(next[0],42.);}
+    assert!(next[1..].iter().all(|&v|v==42.));
+   }
+  }
+ }
  #[test]fn interpolate_preserves_fractional_phase_and_carry(){
   let mut out=[0;9];let mut carry=[0.;16];
   let r=convert(&[0,100,200,300],1,8000,&[],0.,&mut out,&mut carry).unwrap();
