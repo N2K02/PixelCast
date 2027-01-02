@@ -1,10 +1,7 @@
 ## Experimental
-- Improved: Rust speech PCM bypasses redundant averaging of target-rate mono samples while preserving streaming lookahead.
-- Changed: Controls automatically use the Android system wallpaper accent colors.
-- Changed: Dark mode keeps charcoal panels and near-black backgrounds while using system accent colors.
-- Improved: Native Android controls follow the system accent on Android 12 and newer.
-- Changed: Updated verified Rust networking; app updates are manual-only, with active playback and pending sessions protected.
-- Improved: Update status cards remain neutral charcoal in dark mode; the main Download action follows the system accent.
+- Improved: Use the verified slim updater network profile instead of shipping the unused full networking engine.
+- Improved: Retain native LAN media transfers and Rust speech processing on all existing architectures.
+- Added: Build checks reject duplicate networking engines while preserving native alignment and integrity verification.
 
 ## Stable
 - Improved: Casting recovery, pause and resume, end-of-video handling, and queue progression.

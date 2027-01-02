@@ -5,7 +5,7 @@ import sys
 import zipfile
 
 ABIS = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86_64": (2, 62)}
-LIBS = ("libn2k02_network_jni.so", "libn2k02_networkcore_lan.so", "libn2k02_speech_pcm.so")
+LIBS = ("libn2k02_networkcore_lan.so", "libn2k02_speech_pcm.so")
 
 
 def verify_elf(data, abi):
@@ -43,6 +43,8 @@ def verify_apk(path):
     expected = {f"lib/{abi}/{lib}" for abi in ABIS for lib in LIBS}
     with zipfile.ZipFile(path) as apk:
         entries = [n for n in apk.namelist() if n.rsplit("/", 1)[-1] in LIBS]
+        if any(n.endswith("/libn2k02_network_jni.so") for n in apk.namelist()):
+            raise ValueError("Unused full NetworkCore JNI in APK")
         if any(n.endswith("/libn2k02_updater_metadata.so") for n in apk.namelist()):
             raise ValueError("Retired updater metadata JNI in APK")
         if any(n.endswith("/libn2k02_http_range.so") for n in apk.namelist()):
@@ -53,7 +55,7 @@ def verify_apk(path):
             for lib in LIBS:
                 data = apk.read(f"lib/{abi}/{lib}")
                 verify_elf(data, abi)
-    print("ARNE JNI: exact existing three ABIs for regular Core, optional LAN and speech PCM; all ELFs 16 KB aligned")
+    print("ARNE JNI: exact existing three ABIs for optional LAN and speech PCM; full Core absent; all ELFs 16 KB aligned")
 
 
 if __name__ == "__main__":

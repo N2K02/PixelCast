@@ -69,7 +69,7 @@ class NetworkCoreApkTest(unittest.TestCase):
             module.verify_elf(elf("x86_64"), "arm64-v8a")
 
     def test_reject_legacy_or_wrong_abi(self):
-        for path in ("lib/x86_64/libn2k02_http_range.so", "lib/x86/libn2k02_network_jni.so"):
+        for path in ("lib/x86_64/libn2k02_http_range.so", "lib/x86/libn2k02_networkcore_lan.so", "lib/arm64-v8a/libn2k02_network_jni.so", "lib/x86/libn2k02_network_jni.so"):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as folder:
                 apk_path = pathlib.Path(folder) / "wrong.apk"
                 with zipfile.ZipFile(apk_path, "w") as apk:

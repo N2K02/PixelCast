@@ -58,7 +58,7 @@ android {
 
 // Exact independently verified optional ARNE LAN artifact and Linux-only test fixture.
 val networkCoreVersion = "0.1.0-exp-504f687a4a62"
-val networkCoreChecksum = "e2e1f938e16e81935f5ccb5c806e668531d63beed0df3abc8ba0ce0b1539f66a"
+val networkCoreChecksum = "298842d3409e41eabb88a9b21e39bf59fed641d81588f48f4f8a75f93d39d8ed"
 val arneLanVersion = "0.1.0-exp-c4bc3bba1919"
 val arneLanAarSha256 = "9d1a26b69d64b9d28d52b8d75e6a9c1be2017103bcea3142f2b18afd73e76e1d"
 val arneLanHostSha256 = "4ea4bde86a8f27167375e42f8b8abb29651fe844fdd57d261a3c6f2ed838205b"
@@ -72,6 +72,11 @@ val themeVersion = "0.1.0-exp-bbf520932885"
 val themeAarSha256 = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"
 configurations.configureEach {
     resolutionStrategy.force("dev.n2k02:theme:$themeVersion")
+    // Only updater traffic uses the regular engine; LAN remains a separate pinned Rust AAR.
+    resolutionStrategy.dependencySubstitution {
+        substitute(module("dev.n2k02:networkcore:$networkCoreVersion"))
+            .using(module("dev.n2k02:networkcore-updater:$networkCoreVersion"))
+    }
 }
 
 dependencies {
@@ -154,16 +159,19 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
                 logger.lifecycle("$name resolved dev.n2k02:$artifact:$version")
             }
             // Regular Core is only the updater's runtime implementation, not an app API.
-            val core = resolved.filter { it.group == "dev.n2k02" && it.name == "networkcore" }
+            check(resolved.none { it.group == "dev.n2k02" && it.name == "networkcore" }) { "$name contains unused full NetworkCore" }
+            val core = resolved.filter { it.group == "dev.n2k02" && it.name == "networkcore-updater" }
             check(core.all { it.version == networkCoreVersion }) { "$name resolved unexpected NetworkCore $core" }
             if (name.endsWith("RuntimeClasspath")) {
                 check(core.size == 1) { "$name missing updater's transitive NetworkCore" }
                 check(resolution.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>().any { edge ->
                     val parent = edge.from.moduleVersion
                     val selected = edge.selected.moduleVersion
+                    val requested = edge.requested as? org.gradle.api.artifacts.component.ModuleComponentSelector
                     parent?.group == "dev.n2k02" && parent.name == "updater" &&
                         parent.version == "0.1.0-exp-3de2e7f2c331" &&
-                        selected?.group == "dev.n2k02" && selected.name == "networkcore" &&
+                        requested?.group == "dev.n2k02" && requested.module == "networkcore" && requested.version == networkCoreVersion &&
+                        selected?.group == "dev.n2k02" && selected.name == "networkcore-updater" &&
                         selected.version == networkCoreVersion
                 }) { "$name missing exact updater -> NetworkCore runtime dependency" }
                 logger.lifecycle("$name verified updater runtime edge to NetworkCore $networkCoreVersion")
@@ -283,7 +291,7 @@ val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdate
     doLast {
         val expected = mapOf(
             "updater:0.1.0-exp-3de2e7f2c331" to "e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f",
-            "networkcore:0.1.0-exp-504f687a4a62" to "e2e1f938e16e81935f5ccb5c806e668531d63beed0df3abc8ba0ce0b1539f66a"
+            "networkcore-updater:0.1.0-exp-504f687a4a62" to "298842d3409e41eabb88a9b21e39bf59fed641d81588f48f4f8a75f93d39d8ed"
         )
         expected.forEach { (coordinate, checksum) ->
             val dependency = project.dependencies.create("dev.n2k02:$coordinate@aar")
