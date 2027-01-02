@@ -3,6 +3,8 @@ import pathlib
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 import zipfile
 
 path = pathlib.Path(__file__).with_name("verify-networkcore-apk.py")
@@ -27,6 +29,11 @@ def elf(abi, alignment=16384):
     return bytes(data)
 
 
+def export_table(names):
+    return "\n".join(f"{i}: 00000000 4 FUNC GLOBAL DEFAULT 12 {name}"
+                     for i, name in enumerate(sorted(names), 1))
+
+
 class NetworkCoreApkTest(unittest.TestCase):
     def test_all_three_abis_required_libraries_and_alignment(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -35,7 +42,36 @@ class NetworkCoreApkTest(unittest.TestCase):
                 for abi in module.ABIS:
                     for lib in module.LIBS:
                         apk.writestr(f"lib/{abi}/{lib}", elf(abi))
-            module.verify_apk(apk_path)
+            with patch.object(module.subprocess, "run", return_value=SimpleNamespace(
+                    stdout=export_table(module.UPDATER_EXPORTS))) as readelf:
+                module.verify_apk(apk_path)
+                self.assertEqual(readelf.call_count, len(module.ABIS))
+                self.assertTrue(all(call.args[0][:3] == ["readelf", "--dyn-syms", "--wide"]
+                                    for call in readelf.call_args_list))
+
+    def test_exact_updater_native_exports(self):
+        expected = module.UPDATER_EXPORTS
+        module.verify_updater_exports(export_table(expected))
+        for invalid in (expected - {next(iter(expected))},
+                        expected | {"Java_dev_n2k02_networkcore_RustCore_plan"},
+                        expected | {"Java_dev_n2k02_networkcore_ArnePassiveNative_sampleNative"},
+                        set()):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "Wrong updater-only JNI"):
+                module.verify_updater_exports(export_table(invalid))
+        self.assertRaises(ValueError, module.verify_updater_exports,
+                          export_table(expected).replace("DEFAULT 12", "DEFAULT UND"))
+
+    def test_reject_full_exports_in_packaged_library(self):
+        with tempfile.TemporaryDirectory() as folder:
+            apk_path = pathlib.Path(folder) / "full.apk"
+            with zipfile.ZipFile(apk_path, "w") as apk:
+                for abi in module.ABIS:
+                    for lib in module.LIBS:
+                        apk.writestr(f"lib/{abi}/{lib}", elf(abi))
+            with patch.object(module.subprocess, "run", return_value=SimpleNamespace(
+                    stdout=export_table(module.UPDATER_EXPORTS | {"Java_dev_n2k02_networkcore_RustCore_plan"}))):
+                with self.assertRaisesRegex(ValueError, "Wrong updater-only JNI"):
+                    module.verify_apk(apk_path)
 
     def test_reject_retired_updater_metadata_jni(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -69,7 +105,7 @@ class NetworkCoreApkTest(unittest.TestCase):
             module.verify_elf(elf("x86_64"), "arm64-v8a")
 
     def test_reject_legacy_or_wrong_abi(self):
-        for path in ("lib/x86_64/libn2k02_http_range.so", "lib/x86/libn2k02_networkcore_lan.so", "lib/arm64-v8a/libn2k02_network_jni.so", "lib/x86/libn2k02_network_jni.so"):
+        for path in ("lib/x86_64/libn2k02_http_range.so", "lib/x86/libn2k02_networkcore_lan.so", "lib/x86/libn2k02_network_jni.so"):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as folder:
                 apk_path = pathlib.Path(folder) / "wrong.apk"
                 with zipfile.ZipFile(apk_path, "w") as apk:
