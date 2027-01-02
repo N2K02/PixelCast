@@ -1,7 +1,7 @@
 ## Experimental
-- Improved: Use the verified slim updater network profile instead of shipping the unused full networking engine.
-- Improved: Retain native LAN media transfers and Rust speech processing on all existing architectures.
-- Added: Build checks reject duplicate networking engines while preserving native alignment and integrity verification.
+- Improved: Read SSDP discovery replies with the bounded parser in the existing Rust library without decoding the whole reply.
+- Improved: Decode only the discovered renderer address while preserving first-header and case-insensitive behavior.
+- Improved: Retain the previous discovery path if the native library is unavailable.
 
 ## Stable
 - Improved: Casting recovery, pause and resume, end-of-video handling, and queue progression.

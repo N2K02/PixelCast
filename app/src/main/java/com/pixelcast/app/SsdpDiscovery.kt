@@ -65,8 +65,7 @@ object SsdpDiscovery {
                     } catch (_: SocketTimeoutException) {
                         continue
                     }
-                    val text = String(packet.data, 0, packet.length, Charsets.ISO_8859_1)
-                    header(text, "LOCATION")?.let { locations += it }
+                    SsdpLocation.parse(packet.data, packet.length)?.let { locations += it }
                 }
             }
         } finally {
@@ -80,13 +79,6 @@ object SsdpDiscovery {
             }
             .distinctBy { it.controlUrl }
     }
-
-    private fun header(response: String, name: String): String? =
-        response.lineSequence()
-            .firstOrNull { it.startsWith("$name:", ignoreCase = true) }
-            ?.substringAfter(':')
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
 
     /** Reads the device description XML and finds the AVTransport and RenderingControl URLs. */
     private fun describe(location: String): Renderer? {
