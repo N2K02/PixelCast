@@ -28,23 +28,24 @@ def elf(abi, alignment=16384):
 
 
 class NetworkCoreApkTest(unittest.TestCase):
-    def test_all_three_abis_both_libraries_and_alignment(self):
+    def test_all_three_abis_required_libraries_and_alignment(self):
         with tempfile.TemporaryDirectory() as folder:
             apk_path = pathlib.Path(folder) / "valid.apk"
             with zipfile.ZipFile(apk_path, "w") as apk:
                 for abi in module.ABIS:
                     for lib in module.LIBS:
-                        apk.writestr(f"lib/{abi}/{lib}", elf(abi) + (module.UPDATER_EXPORT if lib == "libn2k02_updater_metadata.so" else b""))
+                        apk.writestr(f"lib/{abi}/{lib}", elf(abi))
             module.verify_apk(apk_path)
 
-    def test_reject_updater_without_jni_export(self):
+    def test_reject_retired_updater_metadata_jni(self):
         with tempfile.TemporaryDirectory() as folder:
             apk_path = pathlib.Path(folder) / "invalid-updater.apk"
             with zipfile.ZipFile(apk_path, "w") as apk:
                 for abi in module.ABIS:
                     for lib in module.LIBS:
                         apk.writestr(f"lib/{abi}/{lib}", elf(abi))
-            with self.assertRaisesRegex(ValueError, "Rust updater metadata JNI export missing"):
+                apk.writestr("lib/arm64-v8a/libn2k02_updater_metadata.so", elf("arm64-v8a") + b"Java_dev_n2k02_updater_NativeMetadataScanner_nativeScan")
+            with self.assertRaisesRegex(ValueError, "Retired updater metadata JNI"):
                 module.verify_apk(apk_path)
 
     def test_reject_incomplete(self):
@@ -74,7 +75,7 @@ class NetworkCoreApkTest(unittest.TestCase):
                 with zipfile.ZipFile(apk_path, "w") as apk:
                     for abi in module.ABIS:
                         for lib in module.LIBS:
-                            apk.writestr(f"lib/{abi}/{lib}", elf(abi) + (module.UPDATER_EXPORT if lib == "libn2k02_updater_metadata.so" else b""))
+                            apk.writestr(f"lib/{abi}/{lib}", elf(abi))
                     apk.writestr(path, elf("x86_64"))
                 with self.assertRaises(ValueError):
                     module.verify_apk(apk_path)
